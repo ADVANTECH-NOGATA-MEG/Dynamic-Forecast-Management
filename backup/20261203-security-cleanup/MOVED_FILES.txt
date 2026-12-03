@@ -1,0 +1,2 @@
+Historical Forecast context variants removed from the delivery copy after security review.
+The active AppContext.jsx was kept; these files were not imported by the active application.

@@ -1,0 +1,89 @@
+import Database from 'better-sqlite3';
+import fs from 'node:fs';
+import path from 'node:path';
+
+const dataDir = path.resolve(process.cwd(), 'data');
+if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
+
+const dbPath = path.join(dataDir, 'app.db');
+export const db = new Database(dbPath);
+
+export function initDb() {
+  db.pragma('journal_mode = WAL');
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS users (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      username TEXT UNIQUE NOT NULL,
+      password_hash TEXT NOT NULL,
+      role TEXT NOT NULL DEFAULT 'planner',
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS customers (
+      id INTEGER PRIMARY KEY,
+      code TEXT,
+      name TEXT NOT NULL,
+      region TEXT NOT NULL DEFAULT 'Asia',
+      is_deleted INTEGER NOT NULL DEFAULT 0,
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS products (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      part_no TEXT UNIQUE NOT NULL,
+      description TEXT,
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS boms (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      top_part_no TEXT NOT NULL,
+      component_part_no TEXT NOT NULL,
+      qty REAL NOT NULL DEFAULT 1,
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_boms_top_component_unique
+      ON boms(top_part_no, component_part_no);
+
+    CREATE INDEX IF NOT EXISTS idx_boms_top_part_no
+      ON boms(top_part_no);
+
+    CREATE TABLE IF NOT EXISTS forecast_rows (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      customer_id INTEGER NOT NULL,
+      part_no TEXT NOT NULL,
+      month_key TEXT NOT NULL,
+      qty INTEGER NOT NULL DEFAULT 0,
+      version_no INTEGER NOT NULL DEFAULT 1,
+      updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+      UNIQUE(customer_id, part_no, month_key)
+    );
+
+    CREATE TABLE IF NOT EXISTS import_exceptions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      source TEXT NOT NULL,
+      row_ref TEXT,
+      customer_code TEXT,
+      part_no TEXT,
+      error TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS audit_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      actor TEXT NOT NULL,
+      action TEXT NOT NULL,
+      entity TEXT NOT NULL,
+      entity_key TEXT,
+      before_json TEXT,
+      after_json TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+  `);
+
+  const customerCols = db.prepare("PRAGMA table_info(customers)").all().map(c => c.name);
+  if (!customerCols.includes('region')) {
+    db.exec("ALTER TABLE customers ADD COLUMN region TEXT NOT NULL DEFAULT 'Asia'");
+  }
+}
