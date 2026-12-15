@@ -385,4 +385,15 @@ describe('data-analysis assistant', () => {
     expect((await call('/api/customers')).status).toBeLessThan(500);
     expect((await fetch(`${base}/api/assistant?q=hi`)).status).toBe(401);
   });
+
+  it('explains terms and usage, and attaches a calculation note to data answers', async () => {
+    const c = await ask('涵蓋率是怎麼算的？'); expect(c.intent).toBe('explain'); expect(c.text).toMatch(/訂單數量 ÷ 預測數量/);
+    expect((await ask('How is weighted forecast calculated?')).text).toMatch(/stage probability/);
+    expect((await ask('短單怎麼算')).text).toMatch(/最早可出貨/);
+    expect((await ask('這個系統怎麼用？')).intent).toBe('usage');
+    expect((await ask('what is offset')).intent).toBe('explain');
+    const o = await ask('Give me an overview'); expect(o.note).toMatch(/coverage/);
+    expect((await ask('which orders are short notice')).note).toMatch(/Earliest ship/);
+    expect((await ask('LT-FG 交期多久？')).intent).toBe('leadtime');
+  });
 });

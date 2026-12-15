@@ -26,3 +26,5 @@ tr.row-short td{background:#fff5f5}.metric.tile{text-align:left;cursor:pointer;b
 .ai-msg.user .ai-bubble{background:#315ee7;color:#fff;border-color:#315ee7}.ai-table{font-size:12px}.ai-table th,.ai-table td{padding:4px 6px}
 .ai-chips{display:flex;flex-wrap:wrap;gap:6px;padding:8px 12px;border-top:1px solid #e2e8f0}.ai-chips button{font-size:12px;padding:4px 9px;border-radius:999px}
 .ai-input{display:flex;gap:6px;padding:10px;border-top:1px solid #e2e8f0}.ai-input input{flex:1}
+
+.ai-note{font-size:12px;color:#475569;background:#eef2ff;border-radius:8px;padding:5px 9px}.ai-note summary{cursor:pointer;color:#315ee7}.ai-note div{margin-top:4px;line-height:1.5}

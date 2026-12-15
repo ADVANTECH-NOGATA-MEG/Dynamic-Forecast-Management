@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { apiFetch } from '../config/api.js';
 
 const KEY = 'df_assistant_chat';
-const START = [{ role: 'bot', text: '你好！我是資料分析助理，可以回答客戶風險、缺口、短單、缺料、機會加權預測與版本變動。也可以直接輸入客戶名稱或料號。\nHi! Ask me about risk, gaps, short orders, shortages, pipeline or version changes — or type a customer name / part number.', suggestions: ['目前整體狀況如何？', '哪些客戶是高風險？', '有哪些短單？', 'Which materials will run short?'] }];
+const START = [{ role: 'bot', text: '你好！我是資料分析助理，可以回答客戶風險、缺口、短單、缺料、機會加權預測與版本變動。也可以問「什麼是涵蓋率」「短單怎麼算」了解系統邏輯。\nHi! Ask me about risk, gaps, short orders, shortages, pipeline or version changes — or type a customer name / part number.', suggestions: ['這個系統怎麼用？', '涵蓋率是怎麼算的？', '有哪些短單？', 'Which materials will run short?'] }];
 const load = () => { try { const v = JSON.parse(sessionStorage.getItem(KEY)); return Array.isArray(v) && v.length ? v : START; } catch { return START; } };
 
 export default function AssistantWidget() {
@@ -22,7 +22,7 @@ export default function AssistantWidget() {
     setMsgs((m) => [...m, { role: 'user', text: question }]);
     try {
       const r = await apiFetch(`/api/assistant?q=${encodeURIComponent(question)}`);
-      setMsgs((m) => [...m, { role: 'bot', text: r.text, table: r.table, suggestions: r.suggestions }]);
+      setMsgs((m) => [...m, { role: 'bot', text: r.text, table: r.table, note: r.note, suggestions: r.suggestions }]);
     } catch (e) { setMsgs((m) => [...m, { role: 'bot', text: `⚠ ${e.message}` }]); }
     setBusy(false);
   };
@@ -37,6 +37,7 @@ export default function AssistantWidget() {
         {msgs.map((m, i) => (
           <div key={i} className={`ai-msg ${m.role}`}>
             <div className="ai-bubble">{m.text}</div>
+            {m.note && <details className="ai-note"><summary>這個數字怎麼來的？ How are these numbers made?</summary><div>{m.note}</div></details>}
             {m.table && (
               <div className="scroll"><table className="ai-table"><thead><tr>{m.table.columns.map((c) => <th key={c}>{c}</th>)}</tr></thead>
                 <tbody>{m.table.rows.map((r, j) => <tr key={j}>{r.map((v, k) => <td key={k}>{v}</td>)}</tr>)}</tbody></table></div>
