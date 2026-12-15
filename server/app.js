@@ -100,6 +100,7 @@ export function createApp() {
     const user = db.prepare('SELECT * FROM users WHERE username=?').get(String(username || '').trim());
     if (!user || !(await checkPasswordAsync(String(password || ''), user.password_hash))) {
       recordFailure(ip);
+      console.warn(`[auth] failed login for user "${String(username || '').trim().slice(0, 40)}" from ${ip}`); // never log the password
       return res.status(401).json({ error: 'Invalid credentials' });
     }
     failures.delete(ip);

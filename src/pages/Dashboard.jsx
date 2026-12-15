@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { Area, Bar, CartesianGrid, Cell, ComposedChart, Legend, Line, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { fmt, pct, useApi } from '../lib/hooks.js';
 import { useBaseline } from '../lib/baseline.js';
@@ -13,7 +13,10 @@ export default function Dashboard() {
   const mrp = useApi('/api/mrp');
   const versions = useApi('/api/versions');
   const [baseline, setBaseline] = useBaseline();
-  const wf = useApi(baseline ? `/api/waterfall?from=${baseline}&to=live&by=customer` : null);
+  // a pinned version may have been deleted since: drop it instead of requesting a version that is gone (404)
+  const baselineExists = !baseline || (versions.data || []).some((v) => String(v.id) === baseline);
+  useEffect(() => { if (versions.data && baseline && !baselineExists) setBaseline(''); }, [versions.data, baseline, baselineExists, setBaseline]);
+  const wf = useApi(baseline && versions.data && baselineExists ? `/api/waterfall?from=${baseline}&to=live&by=customer` : null);
 
   if (ins.error) return <div className="error">{ins.error}</div>;
   if (!ins.data) return <div className="panel">Loading…</div>;
