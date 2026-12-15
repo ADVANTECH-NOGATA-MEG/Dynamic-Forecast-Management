@@ -185,3 +185,72 @@ describe('insights, by-part offset, timeline, risk, backup', () => {
     expect(after.forecastRows.length).toBe(before.forecastRows.length);
   });
 });
+
+describe('lead time and customer 360', () => {
+  let lc;
+  beforeAll(async () => {
+    lc = (await call('/api/customers', { method: 'POST', body: { code: 'LC1', name: 'LT Customer' } })).data.id;
+    for (const p of ['LT-FG', 'LT-SUB', 'LT-RM1', 'LT-RM2']) await call('/api/products', { method: 'POST', body: { partNo: p } });
+    await call('/api/boms/import', { method: 'POST', body: { rows: [
+      { topPartNo: 'LT-FG', componentPartNo: 'LT-SUB', qty: 1 }, { topPartNo: 'LT-FG', componentPartNo: 'LT-RM1', qty: 2 },
+      { topPartNo: 'LT-SUB', componentPartNo: 'LT-RM2', qty: 1 }] } });
+    for (const [partNo, ltDays, shipDays] of [['LT-FG', 5, 2], ['LT-SUB', 4, 0], ['LT-RM1', 10, 0], ['LT-RM2', 21, 0]]) await call('/api/lead-times', { method: 'PUT', body: { partNo, ltDays, shipDays } });
+  });
+
+  it('adds material critical path, production and shipping LT', async () => {
+    const r = (await call('/api/lead-times/check?partNo=LT-FG&qty=10&useStock=0&orderDate=2026-03-01&requestedDate=2026-03-20')).data;
+    // RM2 21d -> SUB +4 = 25d (beats RM1 10d) -> FG +5 = 30d -> ship +2 = 32d
+    expect(r).toMatchObject({ totalDays: 32, materialDays: 25, productionDays: 5, shipDays: 2, earliest: '2026-04-02', verdict: 'short', slackDays: -13 });
+    expect(r.criticalPath.map((p) => p.partNo)).toEqual(['LT-FG', 'LT-SUB', 'LT-RM2']);
+    expect(r.bottleneck.partNo).toBe('LT-RM2');
+  });
+
+  it('stock removes a material from the critical path', async () => {
+    await call('/api/inventory', { method: 'PUT', body: { partNo: 'LT-RM2', onHand: 1000 } });
+    const r = (await call('/api/lead-times/check?partNo=LT-FG&qty=10&orderDate=2026-03-01&requestedDate=2026-03-20')).data;
+    expect(r.totalDays).toBe(10 + 5 + 2); expect(r.bottleneck.partNo).toBe('LT-RM1'); expect(r.verdict).toBe('tight'); // earliest 03-18, asked 03-20
+    await call('/api/inventory', { method: 'PUT', body: { partNo: 'LT-RM1', onHand: 1000 } });
+    expect((await call('/api/lead-times/check?partNo=LT-FG&qty=10&orderDate=2026-03-01&requestedDate=2026-03-20')).data.totalDays).toBe(4 + 5 + 2);
+    expect((await call('/api/lead-times/check?partNo=LT-FG&qty=1&useStock=0&orderDate=2026-03-01&requestedDate=2026-04-02')).data.verdict).toBe('tight');
+  });
+
+  it('validates input', async () => {
+    expect((await call('/api/lead-times', { method: 'PUT', body: { partNo: 'LT-FG', ltDays: -1 } })).status).toBe(400);
+    expect((await call('/api/lead-times', { method: 'PUT', body: { partNo: 'NOPE', ltDays: 1 } })).status).toBe(404);
+    expect((await call('/api/lead-times/check?partNo=NOPE')).status).toBe(404);
+  });
+
+  it('flags short-notice open orders and ignores closed ones', async () => {
+    await call('/api/orders/import', { method: 'POST', body: { rows: [
+      { orderNo: 'LT1', customerCode: 'LC1', partNo: 'LT-FG', qty: 10, orderDate: '2026-03-01', requestedDate: '2026-03-05' },
+      { orderNo: 'LT2', customerCode: 'LC1', partNo: 'LT-FG', qty: 10, orderDate: '2026-03-01', requestedDate: '2026-06-30' },
+      { orderNo: 'LT3', customerCode: 'LC1', partNo: 'LT-FG', qty: 10, orderDate: '2026-03-01', requestedDate: '2026-03-05', status: 'Shipped' },
+      { orderNo: 'LT4', customerCode: 'LC1', partNo: 'LT-FG', qty: 10, orderDate: '2026-03-01', requestedDate: '03/05' }] } });
+    const r = (await call('/api/lead-times/orders')).data;
+    const by = Object.fromEntries(r.orders.filter((o) => o.orderNo.startsWith('LT')).map((o) => [o.orderNo, o]));
+    expect(by.LT1.verdict).toBe('short'); expect(by.LT1.shortByDays).toBeGreaterThan(0);
+    expect(by.LT2.verdict).toBe('ok'); expect(by.LT3).toBeUndefined(); expect(by.LT4).toBeUndefined();
+    expect(r.orders[0].verdict).toBe('short');
+    expect(r.summary.short).toBeGreaterThanOrEqual(1);
+  });
+
+  it('customer 360 aggregates kpis and activities', async () => {
+    const a = await call('/api/activities', { method: 'POST', body: { customerId: lc, type: 'Call', subject: 'Confirm Q2 forecast', dueDate: '2020-01-01' } });
+    expect(a.status).toBe(201);
+    expect((await call('/api/activities', { method: 'POST', body: { customerId: lc, subject: '' } })).status).toBe(400);
+    let r = (await call(`/api/customers/${lc}/360`)).data;
+    expect(r.customer.name).toBe('LT Customer'); expect(r.kpis.overdueTasks).toBe(1); expect(r.kpis.shortOrders).toBeGreaterThanOrEqual(1);
+    await call(`/api/activities/${a.data.id}`, { method: 'PUT', body: { status: 'Done' } });
+    r = (await call(`/api/customers/${lc}/360`)).data;
+    expect(r.kpis.overdueTasks).toBe(0); expect(r.activities[0].status).toBe('Done');
+    expect((await call('/api/customers/9999/360')).status).toBe(404);
+    expect((await call(`/api/activities/${a.data.id}`, { method: 'DELETE' })).data.ok).toBe(true);
+  });
+
+  it('backup includes lead times and activities', async () => {
+    const b = (await call('/api/backup')).data;
+    expect(b.tables.lead_times.length).toBe(4);
+    const legacy = Object.fromEntries(Object.entries(b.tables).filter(([k]) => k !== 'lead_times' && k !== 'activities'));
+    expect((await call('/api/restore', { method: 'POST', body: { ...b, tables: legacy } })).data.ok).toBe(true);
+  });
+});

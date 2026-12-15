@@ -10,7 +10,7 @@ const pick = (a) => a[Math.floor(rnd() * a.length)];
 const months = Array.from({ length: 6 }, (_, i) => { const d = new Date(Date.UTC(2026, 0 + i, 1)); return d.toISOString().slice(0, 7); });
 
 db.exec(`DELETE FROM forecast_version_rows; DELETE FROM forecast_versions; DELETE FROM orders; DELETE FROM forecast_rows;
-  DELETE FROM boms; DELETE FROM inventory; DELETE FROM products; DELETE FROM customers; DELETE FROM import_exceptions;`);
+  DELETE FROM boms; DELETE FROM inventory; DELETE FROM products; DELETE FROM customers; DELETE FROM import_exceptions; DELETE FROM lead_times; DELETE FROM activities;`);
 
 const customers = ['Acme Industrial', 'Borealis Robotics', 'Cobalt Medical', 'Delta Logistics', 'Evergreen Retail', 'Fuji Automation'];
 const insC = db.prepare('INSERT INTO customers (code, name, region) VALUES (?,?,?)');
@@ -31,7 +31,10 @@ fgs.forEach((fg, i) => {
 });
 
 const insF = db.prepare('INSERT INTO forecast_rows (customer_id, part_no, month_key, qty) VALUES (?,?,?,?)');
-const insO = db.prepare('INSERT INTO orders (order_no, customer_id, part_no, month_key, qty, status) VALUES (?,?,?,?,?,?)');
+const insO0 = db.prepare('INSERT INTO orders (order_no, customer_id, part_no, month_key, qty, status, order_date, requested_date) VALUES (?,?,?,?,?,?,?,?)');
+const addD = (d, n) => new Date(Date.parse(d) + n * 864e5).toISOString().slice(0, 10);
+// requested date lands inside the order month; ~1 in 4 orders is a short-notice order (needed within 5-12 days)
+const insO = { run: (no, c, fg, m, q, st) => { const req = `${m}-${String(5 + Math.floor(rnd() * 22)).padStart(2, '0')}`; const short = rnd() < 0.25; insO0.run(no, c, fg, m, q, st, addD(req, short ? -(5 + Math.floor(rnd() * 8)) : -(30 + Math.floor(rnd() * 50))), req); } };
 let so = 1000;
 db.transaction(() => {
   for (const c of cids) {
@@ -68,5 +71,14 @@ db.prepare('SELECT id, qty FROM forecast_rows WHERE month_key>=?').all(months[3]
 
 const insI = db.prepare('INSERT INTO inventory (part_no, on_hand) VALUES (?,?)');
 [...parts, ...subs].forEach((p) => insI.run(p, Math.round(2000 + rnd() * 6000)));
+
+const insL = db.prepare('INSERT INTO lead_times (part_no, lt_days, ship_days, note) VALUES (?,?,?,?)');
+fgs.forEach((fg) => insL.run(fg, 5 + Math.floor(rnd() * 6), 2 + Math.floor(rnd() * 3), 'Assembly + test'));
+subs.forEach((p) => insL.run(p, 3 + Math.floor(rnd() * 3), 0, 'Sub-assembly build'));
+Object.entries({ 'CPU-100': 56, 'RAM-8G': 28, 'SSD-256': 35, 'PSU-65W': 21, 'CASE-1U': 14, 'PCB-MAIN': 42, 'FAN-40': 10, 'CABLE-SATA': 7 }).forEach(([p, d]) => insL.run(p, d, 0, 'Supplier quoted LT'));
+const insA = db.prepare('INSERT INTO activities (customer_id, type, subject, notes, due_date, status, owner) VALUES (?,?,?,?,?,?,?)');
+insA.run(cids[0], 'Meeting', 'Quarterly forecast review', 'Customer expects +25% in Q2', months[0] + '-28', 'Open', 'demo');
+insA.run(cids[0], 'Call', 'Confirm rush order feasibility', null, '2026-01-05', 'Open', 'demo');
+insA.run(cids[1], 'Email', 'Send revised delivery schedule', null, months[1] + '-10', 'Done', 'demo');
 
 console.log(JSON.stringify({ db: process.env.DB_PATH, customers: cids.length, forecastRows: db.prepare('SELECT COUNT(*) c FROM forecast_rows').get().c, orders: db.prepare('SELECT COUNT(*) c FROM orders').get().c, versions: 2 }));

@@ -29,7 +29,8 @@ export function parseCsvObjects(text, aliases) {
   return { rows, missing: Object.keys(aliases).filter((k) => !(k in index)) };
 }
 
-export const ORDER_ALIASES = { orderNo: ['order', 'orderid', 'so'], customerCode: ['customer', 'customercode'], partNo: ['pn', 'part', 'partnumber', 'product'], monthKey: ['month'], qty: ['quantity'], status: [] };
+export const ORDER_ALIASES = { orderNo: ['order', 'orderid', 'so'], customerCode: ['customer', 'customercode'], partNo: ['pn', 'part', 'partnumber', 'product'], monthKey: ['month'], qty: ['quantity'], status: [], orderDate: ['orderdate', 'podate', 'received'], requestedDate: ['requested', 'requestdate', 'duedate', 'crd', 'needby'] };
+export const LT_ALIASES = { partNo: ['pn', 'part', 'partnumber', 'model'], ltDays: ['lt', 'leadtime', 'days', 'ltdays'], shipDays: ['ship', 'shipping', 'shippingdays', 'shiplt'], note: ['remark', 'notes'] };
 export const BOM_ALIASES = { topPartNo: ['fg', 'parent', 'top'], componentPartNo: ['component', 'child', 'material'], qty: ['quantity', 'qtyper'] };
 export const FORECAST_ALIASES = { customerCode: ['customer', 'code'], customerId: [], partNo: ['pn', 'part', 'partnumber'], monthKey: ['month'], qty: ['quantity'] };
 

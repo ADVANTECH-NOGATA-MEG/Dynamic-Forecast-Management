@@ -8,7 +8,7 @@ describe('csv', () => {
   it('maps header aliases and reports missing columns', () => {
     const r = parseCsvObjects('Order ID,Customer,PN,Month,Quantity\nSO1,C1,P1,2026-01,5\n', ORDER_ALIASES);
     expect(r.rows[0]).toMatchObject({ orderNo: 'SO1', customerCode: 'C1', partNo: 'P1', monthKey: '2026-01', qty: '5', rowRef: '2' });
-    expect(r.missing).toEqual(['status']);
+    expect(r.missing).toEqual(['status', 'orderDate', 'requestedDate']);
   });
   it('round-trips through toCsv', () => {
     const csv = toCsv(['a', 'b'], [['1,2', 'x"y']]);

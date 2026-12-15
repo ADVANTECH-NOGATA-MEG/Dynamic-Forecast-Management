@@ -13,9 +13,11 @@ import Orders from './pages/Orders.jsx';
 import Boms from './pages/Boms.jsx';
 import Exceptions from './pages/Exceptions.jsx';
 import Settings from './pages/Settings.jsx';
+import LeadTime from './pages/LeadTime.jsx';
+import Accounts from './pages/Accounts.jsx';
 
-const pages = ['dashboard', 'forecast', 'orders', 'offset', 'waterfall', 'mrp', 'boms', 'customers', 'products', 'exceptions', 'logs', 'settings'];
-const TITLES = { dashboard: 'Dashboard', forecast: 'Forecast', orders: 'Orders', offset: 'Offset', waterfall: 'Versions & waterfall', mrp: 'Material forecast', boms: 'BOM', customers: 'Customers', products: 'Products', exceptions: 'Exceptions', logs: 'Audit logs', settings: 'Settings' };
+const pages = ['dashboard', 'accounts', 'forecast', 'orders', 'leadtime', 'offset', 'waterfall', 'mrp', 'boms', 'customers', 'products', 'exceptions', 'logs', 'settings'];
+const TITLES = { dashboard: 'Dashboard', accounts: 'Customer 360', leadtime: 'Lead time', forecast: 'Forecast', orders: 'Orders', offset: 'Offset', waterfall: 'Versions & waterfall', mrp: 'Material forecast', boms: 'BOM', customers: 'Customers', products: 'Products', exceptions: 'Exceptions', logs: 'Audit logs', settings: 'Settings' };
 
 function getRoute() {
   const hash = window.location.hash.replace(/^#\/?/, '');
@@ -67,6 +69,8 @@ export default function App() {
       <main>
         <header><div><small>Dynamic Forecast</small><h1>{TITLES[route]}</h1></div><div className="header-right"><LiveBadge /><div className="avatar">{user?.username?.[0]?.toUpperCase() || 'U'}</div></div></header>
         {route === 'dashboard' && <Dashboard />}
+        {route === 'accounts' && <Accounts />}
+        {route === 'leadtime' && <LeadTime />}
         {route === 'forecast' && <Forecast />}
         {route === 'customers' && <Customers user={user} />}
         {route === 'orders' && <Orders />}

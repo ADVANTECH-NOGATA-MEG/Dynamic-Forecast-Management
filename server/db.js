@@ -101,6 +101,28 @@ export function initDb() {
       updated_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
+    CREATE TABLE IF NOT EXISTS lead_times (
+      part_no TEXT PRIMARY KEY,
+      lt_days INTEGER NOT NULL DEFAULT 0,
+      ship_days INTEGER NOT NULL DEFAULT 0,
+      note TEXT,
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS activities (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      customer_id INTEGER NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+      type TEXT NOT NULL DEFAULT 'Note',
+      subject TEXT NOT NULL,
+      notes TEXT,
+      due_date TEXT,
+      status TEXT NOT NULL DEFAULT 'Open',
+      owner TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      completed_at TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_activities_customer ON activities(customer_id, status);
+
     CREATE TABLE IF NOT EXISTS import_exceptions (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       source TEXT NOT NULL,
@@ -127,6 +149,10 @@ export function initDb() {
   if (!customerCols.includes('region')) {
     db.exec("ALTER TABLE customers ADD COLUMN region TEXT NOT NULL DEFAULT 'Asia'");
   }
+
+  const orderCols = db.prepare('PRAGMA table_info(orders)').all().map((c) => c.name);
+  if (!orderCols.includes('order_date')) db.exec('ALTER TABLE orders ADD COLUMN order_date TEXT');
+  if (!orderCols.includes('requested_date')) db.exec('ALTER TABLE orders ADD COLUMN requested_date TEXT');
 
   db.exec('CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_logs(created_at)');
 }
