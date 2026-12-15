@@ -1,3 +1,4 @@
+import { apiFetch } from '../config/api.js';
 import React, { useState } from 'react';
 import { Bar, CartesianGrid, ComposedChart, Legend, Line, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { StatusBadge, Notice } from '../components/ui.jsx';
@@ -45,8 +46,11 @@ export default function Offset() {
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
   const s = data?.summary;
 
-  const exportCsv = () => downloadCsv('offset.csv', ['Month', 'Customer', 'Part', 'Forecast', 'Orders', 'Remaining forecast', 'Excess orders', 'Coverage', 'Status'],
-    data.rows.map((r) => [r.monthKey, customerName(r.customerId), r.partNo, r.forecast, r.orders, r.remaining, r.excess, r.coverage == null ? '' : r.coverage.toFixed(3), r.status]));
+  const exportCsv = async () => { // the table is capped at 1000 rows; the export fetches everything
+    const all = await apiFetch(`/api/offset${qs({ ...f, limit: 0 })}`);
+    downloadCsv('offset.csv', ['Month', 'Customer', 'Part', 'Forecast', 'Orders', 'Remaining forecast', 'Excess orders', 'Coverage', 'Status'],
+    all.rows.map((r) => [r.monthKey, customerName(r.customerId), r.partNo, r.forecast, r.orders, r.remaining, r.excess, r.coverage == null ? '' : r.coverage.toFixed(3), r.status]));
+  };
 
   return (
     <section className="panel">

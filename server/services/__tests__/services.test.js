@@ -119,3 +119,50 @@ describe('insights', () => {
     expect(v.all.cumulativeNet['2026-01']).toBe(150);
   });
 });
+
+describe('pipeline', () => {
+  const o = (stage, qty, probability, monthKey = '2026-01') => ({ stage, qty, probability, monthKey });
+  it('weights open opportunities by probability and groups by category', async () => {
+    const { summarizePipeline, weighted } = await import('../pipeline.js');
+    expect(weighted(o('Proposal', 101, 50))).toBe(51);
+    const s = summarizePipeline([o('Prospecting', 1000, 10), o('Proposal', 200, 50), o('Negotiation', 100, 75), o('Closed Won', 40, 100), o('Closed Lost', 500, 0), o('Closed Won', 10, 100)], { '2026-01': 300 });
+    expect(s.kpis).toMatchObject({ openQty: 1300, weightedQty: 100 + 100 + 75, commitQty: 100, bestCaseQty: 200, wonQty: 50, openCount: 3 });
+    expect(s.kpis.winRate).toBeCloseTo(2 / 3);
+    expect(s.months[0]).toMatchObject({ forecast: 300, Pipeline: 100, 'Best Case': 100, Commit: 75, Closed: 50, weightedTotal: 325 });
+    expect(s.stages.find((x) => x.name === 'Closed Lost').count).toBe(1);
+  });
+});
+
+describe('multi-version analysis', () => {
+  const r = (customerId, partNo, monthKey, qty) => ({ customerId, partNo, monthKey, qty });
+  const v1 = { ref: '1', name: 'V1', rows: [r(1, 'A', '2026-01', 100), r(2, 'B', '2026-01', 50), r(1, 'A', '2026-02', 100)] };
+  const v2 = { ref: '2', name: 'V2', rows: [r(1, 'A', '2026-01', 120), r(2, 'B', '2026-01', 30), r(1, 'A', '2026-02', 100), r(1, 'C', '2026-02', 40)] };
+  const v3 = { ref: 'live', name: 'Live', rows: [r(1, 'A', '2026-01', 120), r(1, 'A', '2026-02', 80), r(1, 'C', '2026-02', 40)] };
+  it('tracks totals, steps, churn and movers across versions', async () => {
+    const { analyzeVersions } = await import('../versionAnalysis.js');
+    const a = analyzeVersions([v1, v2, v3], { customerNames: new Map([[1, 'One'], [2, 'Two']]) });
+    expect(a.versions.map((v) => v.total)).toEqual([250, 290, 240]);
+    expect(a.steps[0]).toMatchObject({ increase: 60, decrease: 20, net: 40, added: 1 });
+    expect(a.steps[1]).toMatchObject({ increase: 0, decrease: 50, net: -50, removed: 1 });
+    expect(a.volatileCustomers[0]).toMatchObject({ name: 'One', churn: 20 + 40 + 20 });
+    expect(a.movers[0]).toMatchObject({ partNo: 'B', delta: -50 });
+    expect(a.byCustomer.find((c) => c.name === 'Two')).toMatchObject({ totals: [50, 30, 0], delta: -50 });
+    expect(a.stability).toBeGreaterThanOrEqual(0); expect(a.stability).toBeLessThanOrEqual(100);
+  });
+  it('scores accuracy against finished months only', async () => {
+    const { analyzeVersions } = await import('../versionAnalysis.js');
+    const actuals = [r(1, 'A', '2026-01', 110), r(2, 'B', '2026-01', 30), r(1, 'A', '2026-02', 999)];
+    const a = analyzeVersions([v1, v2], { actuals, asOfMonth: '2026-02' }); // Feb is not finished -> ignored
+    expect(a.accuracy[0]).toMatchObject({ forecast: 150, actual: 140 }); expect(a.accuracy[0].bias).toBeCloseTo(10 / 140);
+    expect(a.accuracy[1].wape).toBeCloseTo(10 / 140); // 120 vs 110 off by 10, 30 vs 30 exact
+    expect(analyzeVersions([v1, v2], { actuals: [] }).accuracy[0].wape).toBeNull();
+  });
+});
+
+describe('chart row shape', () => {
+  it('version rows must not carry a "ref" key (recharts spreads row props onto SVG nodes and React rejects it)', async () => {
+    const { analyzeVersions } = await import('../versionAnalysis.js');
+    const a = analyzeVersions([{ ref: '1', name: 'A', rows: [{ customerId: 1, partNo: 'P', monthKey: '2026-01', qty: 1 }] }, { ref: 'live', name: 'B', rows: [] }]);
+    for (const row of [...a.versions, ...a.accuracy]) { expect(row).not.toHaveProperty('ref'); expect(row).not.toHaveProperty('key'); }
+  });
+});

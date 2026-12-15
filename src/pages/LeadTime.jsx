@@ -10,11 +10,11 @@ const LABEL = { short: 'Short notice', tight: 'Tight', ok: 'OK', 'no-date': 'No 
 const Verdict = ({ v, days }) => <span className={`badge v-${v}`}>{LABEL[v]}{v === 'short' && days ? ` −${days}d` : ''}</span>;
 
 function OrdersTab({ useStock }) {
-  const { data, error } = useApi(`/api/lead-times/orders${qs({ useStock: useStock ? '' : '0' })}`);
   const [filter, setFilter] = useState('');
+  const { data, error } = useApi(`/api/lead-times/orders${qs({ useStock: useStock ? '' : '0', verdict: filter, limit: 300 })}`);
   if (error) return <div className="error">{error}</div>;
   if (!data) return 'Loading…';
-  const s = data.summary; const rows = data.orders.filter((o) => !filter || o.verdict === filter);
+  const s = data.summary; const rows = data.orders;
   const tile = (key, title, value, tone) => <button key={key} type="button" className={`metric tile ${filter === key ? 'on' : ''}`} onClick={() => setFilter(filter === key ? '' : key)}><small>{title}</small><strong className={tone}>{value}</strong></button>;
   return (
     <>
@@ -32,7 +32,7 @@ function OrdersTab({ useStock }) {
             <td className={`num ${o.slackDays < 0 ? 'neg' : ''}`}>{o.slackDays ?? '—'}</td><td><Verdict v={o.verdict} days={o.shortByDays} /></td>
             <td className="hint">{o.bottleneck ? `${o.bottleneck} (${o.bottleneckDays}d)` : '—'}{o.missing ? ` · ${o.missing} part(s) without LT` : ''}</td>
           </tr>))}</tbody>
-      </table>{!rows.length && <p className="hint">No orders to show.</p>}<p className="hint">* order date missing, today is used.</p></div>
+      </table>{!rows.length && <p className="hint">No orders to show.</p>}<p className="hint">* order date missing, today is used.{data.matching > data.shown ? ` Showing the first ${data.shown} of ${data.matching} (most urgent first).` : ''}</p></div>
     </>
   );
 }

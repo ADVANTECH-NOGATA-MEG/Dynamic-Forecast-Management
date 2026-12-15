@@ -14,7 +14,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:run": "vitest run",
-    "check:pwa": "node scripts/check-pwa-config.mjs"
+    "check:pwa": "node scripts/check-pwa-config.mjs",
+    "loadtest": "node scripts/load-test.mjs"
   },
   "dependencies": {
     "bcryptjs": "^3.0.3",

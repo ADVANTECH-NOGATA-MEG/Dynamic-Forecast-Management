@@ -65,3 +65,20 @@ describe('live change events', () => {
     ctrl.abort();
   });
 });
+
+describe('password upgrade', () => {
+  const H = { 'Content-Type': 'application/json' };
+  it('logs in legacy bcrypt users and upgrades them to scrypt', async () => {
+    const bcrypt = (await import('bcryptjs')).default; const { db } = await import('../db.js');
+    db.prepare("INSERT OR REPLACE INTO users (username, password_hash, role) VALUES ('legacy', ?, 'user')").run(bcrypt.hashSync('old-pw', 4));
+    const bad = await fetch(`${base}/api/auth/login`, { method: 'POST', headers: H, body: JSON.stringify({ username: 'legacy', password: 'nope' }) });
+    expect(bad.status).toBe(401);
+    const ok = await fetch(`${base}/api/auth/login`, { method: 'POST', headers: H, body: JSON.stringify({ username: 'legacy', password: 'old-pw' }) });
+    expect(ok.status).toBe(200);
+    for (let i = 0; i < 40 && !db.prepare("SELECT password_hash FROM users WHERE username='legacy'").get().password_hash.startsWith('scrypt$'); i++) await new Promise((r) => setTimeout(r, 50));
+    expect(db.prepare("SELECT password_hash FROM users WHERE username='legacy'").get().password_hash.startsWith('scrypt$')).toBe(true);
+    const again = await fetch(`${base}/api/auth/login`, { method: 'POST', headers: H, body: JSON.stringify({ username: 'legacy', password: 'old-pw' }) });
+    expect(again.status).toBe(200);
+    expect((await fetch(`${base}/api/auth/login`, { method: 'POST', headers: H, body: JSON.stringify({ username: 'legacy', password: 'wrong' }) })).status).toBe(401);
+  });
+});

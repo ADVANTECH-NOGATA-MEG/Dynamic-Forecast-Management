@@ -254,3 +254,135 @@ describe('lead time and customer 360', () => {
     expect((await call('/api/restore', { method: 'POST', body: { ...b, tables: legacy } })).data.ok).toBe(true);
   });
 });
+
+describe('opportunities and weighted pipeline', () => {
+  let oc; let oid;
+  beforeAll(async () => { oc = (await call('/api/customers', { method: 'POST', body: { code: 'OC1', name: 'Opp Customer' } })).data.id; });
+  const mk = (b) => call('/api/opportunities', { method: 'POST', body: { customerId: oc, name: 'Deal', monthKey: '2026-07', qty: 1000, partNo: 'FG-1', ...b } });
+
+  it('creates with the stage default probability and validates input', async () => {
+    const r = await mk({ stage: 'Proposal' }); expect(r.status).toBe(201); oid = r.data.id;
+    const list = (await call(`/api/opportunities?customerId=${oc}`)).data;
+    expect(list[0]).toMatchObject({ stage: 'Proposal', probability: 50, category: 'Best Case', weightedQty: 500, customerName: 'Opp Customer' });
+    for (const bad of [{ name: '' }, { stage: 'Nope' }, { monthKey: '2026-13' }, { qty: -1 }, { probability: 101 }, { partNo: 'NOPE' }, { customerId: 99999 }]) expect((await mk(bad)).status).toBeGreaterThanOrEqual(400);
+  });
+
+  it('moving stage resets probability unless set explicitly', async () => {
+    await call(`/api/opportunities/${oid}`, { method: 'PUT', body: { stage: 'Negotiation' } });
+    expect((await call(`/api/opportunities?customerId=${oc}`)).data[0].probability).toBe(75);
+    await call(`/api/opportunities/${oid}`, { method: 'PUT', body: { stage: 'Negotiation', probability: 60 } });
+    expect((await call(`/api/opportunities?customerId=${oc}`)).data[0].probability).toBe(60);
+  });
+
+  it('summarises weighted pipeline against forecast by month', async () => {
+    const s = (await call('/api/pipeline/summary')).data;
+    expect(s.kpis.weightedQty).toBeGreaterThanOrEqual(600); expect(s.kpis.commitQty).toBeGreaterThanOrEqual(1000);
+    expect(s.months.find((m) => m.monthKey === '2026-07').Commit).toBe(600);
+  });
+
+  it('converts Closed Won to forecast exactly once and locks the quantity', async () => {
+    expect((await call(`/api/opportunities/${oid}/convert`, { method: 'POST' })).status).toBe(409); // not won yet
+    await call(`/api/opportunities/${oid}`, { method: 'PUT', body: { stage: 'Closed Won' } });
+    const before = (await call('/api/bootstrap')).data.forecastRows.filter((r) => r.customerId === oc).length;
+    expect((await call(`/api/opportunities/${oid}/convert`, { method: 'POST' })).data.ok).toBe(true);
+    const rows = (await call('/api/bootstrap')).data.forecastRows.filter((r) => r.customerId === oc);
+    expect(before).toBe(0); expect(rows).toEqual([expect.objectContaining({ partNo: 'FG-1', monthKey: '2026-07', qty: 1000 })]);
+    expect((await call(`/api/opportunities/${oid}/convert`, { method: 'POST' })).status).toBe(409);
+    expect((await call(`/api/opportunities/${oid}`, { method: 'PUT', body: { qty: 5 } })).status).toBe(409);
+    const s = (await call('/api/pipeline/summary')).data; // converted win must not be double counted
+    expect(s.months.find((m) => m.monthKey === '2026-07').Closed).toBe(0);
+  });
+
+  it('shows opportunities on customer 360 and in backups; delete works', async () => {
+    const r2 = await mk({ stage: 'Qualification', name: 'Second' });
+    const d = (await call(`/api/customers/${oc}/360`)).data;
+    expect(d.opportunities).toHaveLength(2); expect(d.weightedPipeline).toBe(250);
+    expect((await call('/api/backup')).data.tables.opportunities).toHaveLength(2);
+    expect((await call(`/api/opportunities/${r2.data.id}`, { method: 'DELETE' })).data.ok).toBe(true);
+    expect((await call('/api/opportunities/999999', { method: 'DELETE' })).status).toBe(404);
+  });
+});
+
+describe('multi-version analysis api', () => {
+  it('requires 2-8 known versions and returns an analysis', async () => {
+    const vs = (await call('/api/versions')).data;
+    expect((await call('/api/versions/analysis?versions=live')).status).toBe(400);
+    expect((await call('/api/versions/analysis?versions=1,9999')).status).toBe(404);
+    const id = (await call('/api/versions', { method: 'POST', body: { name: 'analysis-a' } })).data.id;
+    const a = (await call(`/api/versions/analysis?versions=live,${id}`)).data;
+    expect(a.versions).toHaveLength(2); expect(a.versions[1].name).toBe('Live forecast'); // live always last
+    expect(a.stability).toBe(100); expect(vs).toBeDefined();
+  });
+});
+
+describe('robustness: hostile and malformed input never takes the server down', () => {
+  const H = () => ({ Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' });
+  const alive = async () => expect((await fetch(`${base}/api/health`)).status).toBe(200);
+
+  it('survives malformed JSON, oversized bodies and wrong types', async () => {
+    expect((await fetch(`${base}/api/customers`, { method: 'POST', headers: H(), body: '{"name": ' })).status).toBe(400);
+    expect((await fetch(`${base}/api/orders/import`, { method: 'POST', headers: H(), body: JSON.stringify({ rows: 'nope' }) })).status).toBe(400);
+    expect((await fetch(`${base}/api/forecast/import`, { method: 'POST', headers: H(), body: JSON.stringify({ rows: [null, 5, 'x', {}, { customerId: {}, partNo: [] }] }) })).status).toBeLessThan(500);
+    expect((await fetch(`${base}/api/customers`, { method: 'POST', headers: H(), body: JSON.stringify({ name: 'x'.repeat(6 * 1024 * 1024) }) })).status).toBe(413);
+    await alive();
+  });
+
+  it('answers bad ids and filters with 4xx, never 5xx', async () => {
+    for (const url of ['/api/customers/abc/360', '/api/customers/-1/360', '/api/versions/abc', '/api/versions/analysis?versions=a,b', '/api/waterfall?from=zzz&to=live',
+      '/api/lead-times/check?partNo=', '/api/lead-times/check?partNo=FG-1&qty=NaN&requestedDate=bad', '/api/offset?from=%00&limit=-5', '/api/orders?limit=abc&q=%27%3B--', `/api/offset?partNo=${'a'.repeat(5000)}`]) {
+      const r = await call(url); expect(r.status, url).toBeLessThan(500);
+    }
+    for (const [url, method] of [['/api/activities/abc', 'DELETE'], ['/api/opportunities/abc', 'PUT'], ['/api/orders/abc/status', 'PUT'], ['/api/opportunities/1e99/convert', 'POST']]) {
+      const r = await call(url, { method, body: {} }); expect(r.status, url).toBeLessThan(500);
+    }
+    await alive();
+  });
+
+  it('cleans up after many abandoned live connections', async () => {
+    const { clientCount } = await import('../events.js');
+    const before = clientCount();
+    const ctls = Array.from({ length: 60 }, () => new AbortController());
+    await Promise.all(ctls.map((c) => fetch(`${base}/api/events`, { headers: { Authorization: `Bearer ${token}` }, signal: c.signal }).then((r) => r.body.getReader().read())));
+    expect(clientCount()).toBe(before + 60);
+    ctls.forEach((c) => c.abort());
+    for (let i = 0; i < 40 && clientCount() > before; i++) await new Promise((r) => setTimeout(r, 50));
+    expect(clientCount()).toBe(before);
+    await alive();
+  });
+});
+
+describe('data-analysis assistant', () => {
+  const ask = async (q) => (await call(`/api/assistant?q=${encodeURIComponent(q)}`)).data;
+
+  it('answers in the language of the question and picks the right intent', async () => {
+    expect((await ask('目前整體狀況如何？')).intent).toBe('overview');
+    const o = await ask('Give me an overview'); expect(o.intent).toBe('overview'); expect(o.text).toMatch(/Forecast .* orders/);
+    expect((await ask('which customers are at risk?')).intent).toBe('risk');
+    expect((await ask('哪些客戶是高風險')).text).toMatch(/客戶|涵蓋/);
+    expect((await ask('有哪些短單？')).intent).toBe('short-orders');
+    expect((await ask('哪些物料會缺料')).intent).toBe('materials');
+    expect((await ask('機會加權預測是多少')).intent).toBe('pipeline');
+    expect((await ask('預測缺口最大的機種')).intent).toBe('gap');
+  });
+
+  it('understands part numbers and customer names', async () => {
+    const lt = await ask('LT-FG 交期多久？');
+    expect(lt.intent).toBe('leadtime'); expect(lt.text).toMatch(/LT-FG.*\d+ 天/);
+    const part = await ask('how is LT-FG doing'); expect(part.intent).toBe('part'); expect(part.table.columns).toHaveLength(4);
+    const c = await ask('Opp Customer 的狀況'); expect(c.intent).toBe('customer'); expect(c.text).toContain('Opp Customer');
+    expect((await ask('2026-07')).intent).toBe('month');
+  });
+
+  it('versions: needs a saved version, then explains the change', async () => {
+    const r = await ask('最近版本有什麼變動？'); expect(r.intent).toBe('versions');
+  });
+
+  it('handles empty, unknown, oversized and hostile questions gracefully', async () => {
+    expect((await ask('')).suggestions.length).toBeGreaterThan(0);
+    expect((await ask('xyzzy blah')).intent).toBe('help');
+    expect((await ask('a'.repeat(5000))).intent).toBeDefined();
+    expect((await ask("'; DROP TABLE customers; --")).text).toBeTruthy();
+    expect((await call('/api/customers')).status).toBeLessThan(500);
+    expect((await fetch(`${base}/api/assistant?q=hi`)).status).toBe(401);
+  });
+});

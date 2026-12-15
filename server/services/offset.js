@@ -1,4 +1,5 @@
 // Forecast vs. order offset. Orders consume forecast of the same customer / part / month.
+const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0); // much faster than localeCompare on large inputs
 export const keyOf = (r) => `${r.customerId}|${r.partNo}|${r.monthKey}`;
 
 export function computeOffset(forecastRows, orderRows) {
@@ -22,7 +23,7 @@ export function computeOffset(forecastRows, orderRows) {
     else if (excess > 0) status = 'over';
     else if (remaining === 0) status = 'covered';
     return { ...x, remaining, excess, coverage: x.forecast ? Math.min(x.orders / x.forecast, 1) : null, status };
-  }).sort((a, b) => a.monthKey.localeCompare(b.monthKey) || a.partNo.localeCompare(b.partNo) || a.customerId - b.customerId);
+  }).sort((a, b) => cmp(a.monthKey, b.monthKey) || cmp(a.partNo, b.partNo) || a.customerId - b.customerId);
 }
 
 export function summarizeOffset(rows) {

@@ -4,8 +4,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { db, initDb } from './db.js';
 import { registerFeatureRoutes } from './features.js';
-import { changeNotifier, sseHandler } from './events.js';
-import { checkPassword, hashPassword, signToken, verifyToken } from './auth.js';
+import { apiCache, cacheStats } from './cache.js';
+import { changeNotifier, clientCount, sseHandler } from './events.js';
+import { checkPassword, checkPasswordAsync, hashPassword, needsRehash, rehash, signToken, verifyToken } from './auth.js';
 
 const MAX_QTY = 1_000_000_000;
 const MAX_IMPORT_ROWS = 50_000;
@@ -69,6 +70,7 @@ export function createApp() {
     next();
   });
   app.use(express.json({ limit: '5mb' }));
+  app.use('/api', apiCache); // must precede changeNotifier so caches are cleared before clients are told to refetch
   app.use(changeNotifier);
 
   // Naive in-memory brute-force protection for the login endpoint.
@@ -90,17 +92,20 @@ export function createApp() {
     res.json({ ok: true });
   });
 
-  app.post('/api/auth/login', (req, res) => {
+  app.post('/api/auth/login', async (req, res, next) => {
+   try {
     const ip = req.ip || 'unknown';
     if (loginBlocked(ip)) return res.status(429).json({ error: 'Too many failed attempts. Try again later.' });
     const { username, password } = req.body || {};
     const user = db.prepare('SELECT * FROM users WHERE username=?').get(String(username || '').trim());
-    if (!user || !checkPassword(String(password || ''), user.password_hash)) {
+    if (!user || !(await checkPasswordAsync(String(password || ''), user.password_hash))) {
       recordFailure(ip);
       return res.status(401).json({ error: 'Invalid credentials' });
     }
     failures.delete(ip);
+    if (needsRehash(user.password_hash)) rehash(String(password)).then((h) => db.prepare('UPDATE users SET password_hash=? WHERE id=?').run(h, user.id)).catch(() => {}); // move legacy bcrypt users to scrypt
     return res.json({ token: signToken(user), user: { id: user.id, username: user.username, role: user.role } });
+   } catch (e) { return next(e); }
   });
 
   app.get('/api/bootstrap', verifyToken, (_req, res) => {
@@ -233,6 +238,14 @@ export function createApp() {
   });
 
   app.get('/api/events', verifyToken, sseHandler);
+
+  // Operational stats for monitoring and the load test (admin only).
+  let lagMax = 0; let last = Date.now();
+  setInterval(() => { const now = Date.now(); lagMax = Math.max(lagMax, now - last - 200); last = now; }, 200).unref();
+  app.get('/api/system/stats', verifyToken, requireAdmin, (_req, res) => {
+    const m = process.memoryUsage(); const lag = Math.max(0, lagMax); lagMax = 0;
+    res.json({ uptimeSec: Math.round(process.uptime()), rssMb: Math.round(m.rss / 1048576), heapMb: Math.round(m.heapUsed / 1048576), liveClients: clientCount(), cache: { ...cacheStats }, eventLoopLagMs: lag });
+  });
   registerFeatureRoutes(app, writeAudit);
 
   const distDir = path.resolve(process.cwd(), process.env.DIST_DIR || 'dist');

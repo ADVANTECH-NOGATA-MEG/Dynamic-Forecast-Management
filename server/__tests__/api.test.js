@@ -144,3 +144,40 @@ describe('auth hardening', () => {
     expect(res.status).toBe(401);
   });
 });
+
+describe('response cache', () => {
+  const get = (p, h = {}) => fetch(`${base}${p}`, { headers: { Authorization: `Bearer ${token}`, ...h } });
+  it('serves repeat reads from cache, gzips, and invalidates on writes', async () => {
+    const a = await get('/api/bootstrap'); expect(a.headers.get('x-cache')).toBe('MISS'); await a.json();
+    const b = await get('/api/bootstrap'); expect(b.headers.get('x-cache')).toBe('HIT'); await b.json();
+    await fetch(`${base}/api/customers`, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ code: 'CACHE1', name: 'Cache Probe' }) });
+    const c = await get('/api/bootstrap'); expect(c.headers.get('x-cache')).toBe('MISS');
+    expect((await c.json()).customers.some((x) => x.name === 'Cache Probe')).toBe(true); // read-your-writes
+  });
+  it('never serves cached data without a valid token', async () => {
+    await (await get('/api/bootstrap')).json();
+    expect((await fetch(`${base}/api/bootstrap`)).status).toBe(401);
+    expect((await fetch(`${base}/api/bootstrap`, { headers: { Authorization: 'Bearer bad' } })).status).toBe(401);
+  });
+});
+
+describe('cache domains and password upgrade', () => {
+  const H = { 'Content-Type': 'application/json' };
+  const get = (p) => fetch(`${base}${p}`, { headers: { Authorization: `Bearer ${token}` } });
+  const send = (p, method, body) => fetch(`${base}${p}`, { method, headers: { Authorization: `Bearer ${token}`, ...H }, body: JSON.stringify(body) });
+
+  it('aux writes keep core reads cached but refresh dependants', async () => {
+    await (await get('/api/offset')).json(); await (await get('/api/mrp')).json();
+    expect((await get('/api/offset')).headers.get('x-cache')).toBe('HIT');
+    expect((await get('/api/mrp')).headers.get('x-cache')).toBe('HIT');
+    await send('/api/inventory', 'PUT', { partNo: 'ANY', onHand: 5 }); // 400/404 are still "writes", so use a valid one below
+    const { db } = await import('../db.js');
+    db.prepare("INSERT OR IGNORE INTO products (part_no) VALUES ('INV-P')").run();
+    await (await get('/api/offset')).json(); await (await get('/api/mrp')).json();
+    expect((await send('/api/inventory', 'PUT', { partNo: 'INV-P', onHand: 7 })).status).toBe(200);
+    expect((await get('/api/offset')).headers.get('x-cache')).toBe('HIT');   // stock does not affect offset
+    expect((await get('/api/mrp')).headers.get('x-cache')).toBe('MISS');     // but MRP depends on stock
+    await send('/api/customers', 'POST', { code: 'DOM1', name: 'Domain Probe' });
+    expect((await get('/api/offset')).headers.get('x-cache')).toBe('MISS');  // core write drops everything
+  });
+});

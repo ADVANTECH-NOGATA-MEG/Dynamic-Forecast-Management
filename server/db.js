@@ -11,6 +11,9 @@ export const db = new Database(dbPath);
 export function initDb() {
   db.pragma('journal_mode = WAL');
   db.pragma('synchronous = NORMAL');
+  db.pragma('busy_timeout = 8000');
+  db.pragma('cache_size = -65536');
+  db.pragma('temp_store = MEMORY');
   db.pragma('foreign_keys = ON');
   db.exec(`
     CREATE TABLE IF NOT EXISTS users (
@@ -122,6 +125,23 @@ export function initDb() {
       completed_at TEXT
     );
     CREATE INDEX IF NOT EXISTS idx_activities_customer ON activities(customer_id, status);
+
+    CREATE TABLE IF NOT EXISTS opportunities (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      customer_id INTEGER NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      part_no TEXT,
+      month_key TEXT NOT NULL,
+      qty INTEGER NOT NULL DEFAULT 0,
+      stage TEXT NOT NULL DEFAULT 'Prospecting',
+      probability INTEGER NOT NULL DEFAULT 10,
+      owner TEXT,
+      note TEXT,
+      converted_at TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_opps_customer ON opportunities(customer_id, stage);
 
     CREATE TABLE IF NOT EXISTS import_exceptions (
       id INTEGER PRIMARY KEY AUTOINCREMENT,

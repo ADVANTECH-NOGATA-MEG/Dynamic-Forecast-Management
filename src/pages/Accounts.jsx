@@ -38,6 +38,7 @@ export default function Accounts() {
             <div className="metric"><small>Orders</small><strong>{fmt(d.kpis.orders)}</strong><span className="sub">Coverage {pct(d.kpis.coverage)}</span></div>
             <div className="metric"><small>Open demand</small><strong className={d.kpis.openGap ? 'neg' : ''}>{fmt(d.kpis.openGap)}</strong></div>
             <div className="metric"><small>Open orders</small><strong>{d.kpis.openOrders}</strong><span className="sub">{d.kpis.shortOrders} short-notice</span></div>
+            <div className="metric"><small>Weighted pipeline</small><strong>{fmt(d.weightedPipeline)}</strong><span className="sub">{d.opportunities.filter((o) => !o.stage.startsWith('Closed')).length} open opportunities</span></div>
             <div className="metric"><small>Overdue tasks</small><strong className={d.kpis.overdueTasks ? 'neg' : ''}>{d.kpis.overdueTasks}</strong></div>
           </div>
           <div className="two-col">
@@ -54,6 +55,10 @@ export default function Accounts() {
             <section className="panel"><h2>Open orders vs. lead time</h2>
               {d.openOrders.length ? <table><thead><tr><th>Order</th><th>Part</th><th>Requested</th><th>Earliest</th><th>Status</th></tr></thead>
                 <tbody>{d.openOrders.map((o) => <tr key={o.id} className={o.verdict === 'short' ? 'row-short' : ''}><td>{o.orderNo}</td><td>{o.partNo}</td><td>{o.requestedDate || '—'}</td><td>{o.earliest}</td><td><span className={`badge v-${o.verdict}`}>{o.verdict === 'short' ? `Short −${-o.slackDays}d` : o.verdict}</span></td></tr>)}</tbody></table> : <p className="hint">No open orders.</p>}
+            </section>
+            <section className="panel"><h2>Opportunities</h2>
+              {d.opportunities.length ? <table><thead><tr><th>Name</th><th>Month</th><th className="num">Qty</th><th>Stage</th><th className="num">Weighted</th></tr></thead>
+                <tbody>{d.opportunities.map((o) => <tr key={o.id}><td>{o.name}</td><td>{o.monthKey}</td><td className="num">{fmt(o.qty)}</td><td>{o.stage} · {o.probability}%</td><td className="num">{fmt(o.weightedQty)}</td></tr>)}</tbody></table> : <p className="hint">No opportunities for this customer. Add them on the Pipeline page.</p>}
             </section>
             <section className="panel"><h2>Activities & tasks</h2>
               <form onSubmit={add}>

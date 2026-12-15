@@ -21,7 +21,7 @@ export function useApi(path, deps = [], { live = true } = {}) {
   useEffect(() => {
     if (!live || !path) return undefined;
     let timer;
-    const off = onChange(() => { clearTimeout(timer); timer = setTimeout(() => setBump((n) => n + 1), 250); });
+    const off = onChange(() => { clearTimeout(timer); timer = setTimeout(() => setBump((n) => n + 1), 250 + Math.random() * 1500); }); // jitter spreads the refetch burst when many users are online
     return () => { clearTimeout(timer); off(); };
   }, [live, path]);
   useEffect(() => {

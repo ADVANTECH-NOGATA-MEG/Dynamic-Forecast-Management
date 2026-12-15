@@ -13,10 +13,10 @@ export default function Orders() {
   const [tick, setTick] = useState(0);
   const [msg, setMsg] = useState({ error: '', notice: '' });
   const [q, setQ] = useState('');
-  const { data, error } = useApi(`/api/orders${qs(f)}`, [tick]);
+  const { data, error } = useApi(`/api/orders${qs({ ...f, q: q.trim(), limit: 500 })}`, [tick]);
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
   const act = async (fn) => { setMsg({ error: '', notice: '' }); try { await fn(); setTick((t) => t + 1); } catch (e) { setMsg({ error: e.message, notice: '' }); } };
-  const rows = (data || []).filter((o) => !q || `${o.orderNo} ${o.partNo} ${customerName(o.customerId)}`.toLowerCase().includes(q.toLowerCase()));
+  const rows = data || [];
   return (
     <section className="panel">
       <h2>Customer orders</h2>
@@ -39,7 +39,7 @@ export default function Orders() {
             <td><select value={o.status} onChange={(e) => act(() => apiFetch(`/api/orders/${o.id}/status`, { method: 'PUT', body: JSON.stringify({ status: e.target.value }) }))}>{STATUS.map((s) => <option key={s}>{s}</option>)}</select></td>
             <td className="actions"><button className="danger" onClick={() => window.confirm(`Delete order ${o.orderNo}?`) && act(() => apiFetch(`/api/orders/${o.id}`, { method: 'DELETE' }))}>Delete</button></td>
           </tr>))}</tbody>
-      </table>{!rows.length && <p className="hint">No orders. Import a CSV to get started.</p>}{rows.length > 500 && <p className="hint">Showing first 500 of {rows.length}.</p>}</div>
+      </table>{!rows.length && <p className="hint">No orders. Import a CSV to get started.</p>}{rows.length >= 500 && <p className="hint">Showing the first 500 matches — narrow the search or date range.</p>}</div>
     </section>
   );
 }

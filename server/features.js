@@ -3,6 +3,10 @@ import { verifyToken } from './auth.js';
 import { computeOffset, summarizeOffset } from './services/offset.js';
 import { compareSnapshots, toWaterfallBars } from './services/waterfall.js';
 import { computeInsights, offsetByPart } from './services/insights.js';
+import { STAGES, stageInfo, summarizePipeline, weighted } from './services/pipeline.js';
+import { answerQuestion } from './services/assistant.js';
+import { analyzeVersions } from './services/versionAnalysis.js';
+import { memo } from './cache.js';
 import { assess, buildBomMap, computeLeadTime, isDate, today } from './services/leadtime.js';
 import { explodeDemand, summarizeComponents } from './services/mrp.js';
 
@@ -12,18 +16,36 @@ const httpError = (status, message) => Object.assign(new Error(message), { statu
 const int = (v) => Number(v);
 const validQty = (q) => Number.isFinite(q) && q >= 0 && q <= 1_000_000_000;
 
-const forecastRows = () => db.prepare('SELECT customer_id as customerId, part_no as partNo, month_key as monthKey, qty FROM forecast_rows').all();
-const orderRows = () => db.prepare('SELECT id, order_no as orderNo, customer_id as customerId, part_no as partNo, month_key as monthKey, qty, status, order_date as orderDate, requested_date as requestedDate FROM orders').all();
+const forecastRows = () => memo('forecastRows', () => db.prepare('SELECT customer_id as customerId, part_no as partNo, month_key as monthKey, qty FROM forecast_rows').all());
+const orderRows = () => memo('orderRows', () => db.prepare('SELECT id, order_no as orderNo, customer_id as customerId, part_no as partNo, month_key as monthKey, qty, status, order_date as orderDate, requested_date as requestedDate FROM orders').all());
 const inRange = (r, from, to) => (!from || r.monthKey >= from) && (!to || r.monthKey <= to);
 
+// Offset for a filter set, computed once per data version and shared by every user.
+const offsetFor = ({ from, to, customerId, partNo } = {}) => memo(`offset|${from || ''}|${to || ''}|${customerId || ''}|${partNo || ''}`, () => {
+  let fc = forecastRows().filter((r) => inRange(r, from, to)); let od = orderRows().filter((r) => inRange(r, from, to));
+  if (customerId) { fc = fc.filter((r) => r.customerId === int(customerId)); od = od.filter((r) => r.customerId === int(customerId)); }
+  if (partNo) { fc = fc.filter((r) => r.partNo === partNo); od = od.filter((r) => r.partNo === partNo); }
+  return computeOffset(fc, od);
+});
+
+// Saved versions are immutable, so their rows are cached until a version is deleted or the DB is restored.
+const frozen = new Map();
+const clearFrozen = () => frozen.clear();
 function snapshotRows(ref) {
   if (ref === 'live' || ref == null || ref === '') return forecastRows();
   const id = int(ref);
+  if (frozen.has(id)) return frozen.get(id);
   if (!db.prepare('SELECT 1 FROM forecast_versions WHERE id=?').get(id)) throw httpError(404, `version ${ref} not found`);
-  return db.prepare('SELECT customer_id as customerId, part_no as partNo, month_key as monthKey, qty FROM forecast_version_rows WHERE version_id=?').all(id);
+  const rows = db.prepare('SELECT customer_id as customerId, part_no as partNo, month_key as monthKey, qty FROM forecast_version_rows WHERE version_id=?').all(id);
+  if (frozen.size >= 12) frozen.clear();
+  frozen.set(id, rows);
+  return rows;
 }
 
 export function registerFeatureRoutes(app, writeAudit) {
+  // Warm the shared calculations once at startup so the first user does not pay for them.
+  setImmediate(() => { try { forecastRows(); orderRows(); offsetFor({}); } catch (e) { console.warn('[warm-up] skipped:', e.message); } });
+
   const exc = db.prepare('INSERT INTO import_exceptions (source,row_ref,customer_code,part_no,error) VALUES (?,?,?,?,?)');
   const upsertOrder = db.prepare(`INSERT INTO orders (order_no, customer_id, part_no, month_key, qty, status, order_date, requested_date) VALUES (?,?,?,?,?,?,?,?)
     ON CONFLICT(order_no, part_no) DO UPDATE SET customer_id=excluded.customer_id, month_key=excluded.month_key, qty=excluded.qty, status=excluded.status,
@@ -31,11 +53,18 @@ export function registerFeatureRoutes(app, writeAudit) {
 
   // ---- Orders -------------------------------------------------------------
   app.get('/api/orders', verifyToken, (req, res) => {
-    const { from, to, customerId, partNo } = req.query;
+    const { from, to, customerId, partNo, q } = req.query;
     let rows = orderRows().filter((r) => inRange(r, from, to));
     if (customerId) rows = rows.filter((r) => r.customerId === int(customerId));
     if (partNo) rows = rows.filter((r) => r.partNo === partNo);
-    res.json(rows);
+    if (q) {
+      const names = new Map(db.prepare('SELECT id, name FROM customers').all().map((c) => [c.id, c.name.toLowerCase()]));
+      const needle = String(q).toLowerCase();
+      rows = rows.filter((r) => `${r.orderNo} ${r.partNo} ${names.get(r.customerId) || ''}`.toLowerCase().includes(needle));
+    }
+    const limit = Number(req.query.limit); // optional cap keeps responses small for big databases
+    res.set('X-Total-Count', String(rows.length));
+    res.json(limit > 0 ? rows.slice(0, Math.min(limit, 10000)) : rows);
   });
 
   app.post('/api/orders/import', verifyToken, (req, res) => {
@@ -101,12 +130,8 @@ export function registerFeatureRoutes(app, writeAudit) {
 
   // ---- Offset -------------------------------------------------------------
   app.get('/api/offset', verifyToken, (req, res) => {
-    const { from, to, customerId, partNo, status, basis } = req.query;
-    let fc = forecastRows().filter((r) => inRange(r, from, to));
-    let od = orderRows().filter((r) => inRange(r, from, to));
-    if (customerId) { fc = fc.filter((r) => r.customerId === int(customerId)); od = od.filter((r) => r.customerId === int(customerId)); }
-    if (partNo) { fc = fc.filter((r) => r.partNo === partNo); od = od.filter((r) => r.partNo === partNo); }
-    let rows = computeOffset(fc, od);
+    const { status, basis } = req.query;
+    let rows = offsetFor(req.query);
     if (status) rows = rows.filter((r) => r.status === status);
     const byMonth = new Map();
     for (const r of rows) {
@@ -114,23 +139,21 @@ export function registerFeatureRoutes(app, writeAudit) {
       m.forecast += r.forecast; m.orders += r.orders; m.remaining += r.remaining; m.excess += r.excess;
       byMonth.set(r.monthKey, m);
     }
-    res.json({ rows, summary: summarizeOffset(rows), byMonth: [...byMonth.values()].sort((a, b) => a.monthKey.localeCompare(b.monthKey)), basis: basis || 'remaining' });
+    const limit = req.query.limit === '0' ? Infinity : Math.min(Number(req.query.limit) || 1000, 50000); // the table shows 1000; export asks for all
+    res.json({ rows: rows.slice(0, limit), totalRows: rows.length, summary: summarizeOffset(rows), byMonth: [...byMonth.values()].sort((a, b) => a.monthKey.localeCompare(b.monthKey)), basis: basis || 'remaining' });
   });
 
   app.get('/api/offset/by-part', verifyToken, (req, res) => {
     const { from, to, customerId } = req.query;
-    let fc = forecastRows().filter((r) => inRange(r, from, to)); let od = orderRows().filter((r) => inRange(r, from, to));
-    if (customerId) { fc = fc.filter((r) => r.customerId === int(customerId)); od = od.filter((r) => r.customerId === int(customerId)); }
-    res.json(offsetByPart(computeOffset(fc, od)));
+    res.json(memo(`byPart|${from || ''}|${to || ''}|${customerId || ''}`, () => offsetByPart(offsetFor({ from, to, customerId }))));
   });
 
-  app.get('/api/insights', verifyToken, (req, res) => {
-    const { from, to } = req.query;
-    const rows = computeOffset(forecastRows().filter((r) => inRange(r, from, to)), orderRows().filter((r) => inRange(r, from, to)));
-    const customers = db.prepare('SELECT id, name, region FROM customers WHERE is_deleted=0').all();
-    const active = new Set(customers.map((c) => c.id));
-    res.json(computeInsights(rows.filter((r) => active.has(r.customerId)), customers));
-  });
+  const getInsights = ({ from, to } = {}) => memo(`insights|${from || ''}|${to || ''}`, () => {
+      const customers = db.prepare('SELECT id, name, region FROM customers WHERE is_deleted=0').all();
+      const active = new Set(customers.map((c) => c.id));
+      return computeInsights(offsetFor({ from, to }).filter((r) => active.has(r.customerId)), customers);
+    });
+  app.get('/api/insights', verifyToken, (req, res) => res.json(getInsights(req.query)));
 
   // ---- Versions + waterfall ----------------------------------------------
   app.get('/api/versions', verifyToken, (_req, res) => {
@@ -154,6 +177,21 @@ export function registerFeatureRoutes(app, writeAudit) {
     res.json({ id: Number(id), name, rows: rows.length });
   });
 
+  // Multi-version demand analysis (2-8 versions, oldest first; 'live' = current forecast, always last).
+  app.get('/api/versions/analysis', verifyToken, (req, res) => {
+    const refs = [...new Set(String(req.query.versions || '').split(',').map((x) => x.trim()).filter(Boolean))];
+    if (refs.length < 2 || refs.length > 8) throw httpError(400, 'Select between 2 and 8 versions');
+    const meta = refs.map((ref) => (ref === 'live' ? { ref, name: 'Live forecast', order: Infinity } : (() => {
+      const v = db.prepare('SELECT id, name FROM forecast_versions WHERE id=?').get(int(ref));
+      if (!v) throw httpError(404, `version ${ref} not found`);
+      return { ref, name: v.name, order: v.id };
+    })())).sort((a, b) => a.order - b.order);
+    const asOf = req.query.asOf && MONTH_RE.test(String(req.query.asOf)) ? String(req.query.asOf) : new Date().toISOString().slice(0, 7);
+    const names = new Map(db.prepare('SELECT id, name FROM customers').all().map((c) => [c.id, c.name]));
+    const actuals = orderRows().filter((o) => o.status !== 'Cancelled');
+    res.json(analyzeVersions(meta.map((m) => ({ ...m, rows: snapshotRows(m.ref) })), { actuals, asOfMonth: asOf, customerNames: names }));
+  });
+
   app.get('/api/versions/:id', verifyToken, (req, res) => {
     const v = db.prepare('SELECT id, name, note, created_by as createdBy, total_qty as totalQty, created_at as createdAt FROM forecast_versions WHERE id=?').get(int(req.params.id));
     if (!v) throw httpError(404, 'version not found');
@@ -162,6 +200,7 @@ export function registerFeatureRoutes(app, writeAudit) {
 
   app.delete('/api/versions/:id', verifyToken, (req, res) => {
     const id = int(req.params.id);
+    clearFrozen();
     const info = db.prepare('DELETE FROM forecast_versions WHERE id=?').run(id);
     if (!info.changes) throw httpError(404, 'version not found');
     writeAudit(req.user.username, 'delete', 'forecast_versions', String(id), null, null);
@@ -175,7 +214,8 @@ export function registerFeatureRoutes(app, writeAudit) {
     const labelled = by === 'customer'
       ? { ...result, steps: result.steps.map((s) => ({ ...s, label: names.get(s.label) || s.label })) }
       : result;
-    res.json({ ...labelled, by, bars: toWaterfallBars(labelled) });
+    const cap = Math.min(Number(req.query.limit) || 300, 5000);
+    res.json({ ...labelled, cells: (labelled.cells || []).slice(0, cap), totalCells: (labelled.cells || []).length, by, bars: toWaterfallBars(labelled) });
   });
 
   // Monthly totals per version (or 'live') for the multi-version timeline chart.
@@ -235,11 +275,8 @@ export function registerFeatureRoutes(app, writeAudit) {
     res.json({ ok: true });
   });
 
-  app.get('/api/mrp', verifyToken, (req, res) => {
-    const { from, to, basis } = req.query;
-    const fc = forecastRows().filter((r) => inRange(r, from, to));
-    const od = orderRows().filter((r) => inRange(r, from, to));
-    const off = computeOffset(fc, od);
+  const computeMrp = ({ from, to, basis } = {}) => memo(`mrp|${from || ''}|${to || ''}|${basis || ''}`, () => {
+    const off = offsetFor({ from, to });
     // basis: remaining (default) = forecast not yet covered by orders; forecast = full forecast;
     // total = open forecast plus orders (what must be built, counting orders that exceed forecast).
     const demand = off.map((r) => ({ partNo: r.partNo, monthKey: r.monthKey,
@@ -249,8 +286,9 @@ export function registerFeatureRoutes(app, writeAudit) {
     const exploded = explodeDemand([...agg.values()], db.prepare('SELECT top_part_no as topPartNo, component_part_no as componentPartNo, qty FROM boms').all());
     const stock = Object.fromEntries(db.prepare('SELECT part_no, on_hand FROM inventory').all().map((r) => [r.part_no, r.on_hand]));
     const months = [...new Set(exploded.rows.map((r) => r.monthKey))].sort();
-    res.json({ months, components: summarizeComponents(exploded.rows, stock), warnings: exploded.warnings, noBom: exploded.noBom, basis: basis || 'remaining' });
-  });
+    return { months, components: summarizeComponents(exploded.rows, stock), warnings: exploded.warnings, noBom: exploded.noBom, basis: basis || 'remaining' };
+  }, { coreOnly: false });
+  app.get('/api/mrp', verifyToken, (req, res) => res.json(computeMrp(req.query)));
 
 
   // ---- Lead time (LT) management -------------------------------------------
@@ -320,23 +358,31 @@ export function registerFeatureRoutes(app, writeAudit) {
   });
 
   // Open orders judged against LT: which ones are short-notice orders?
+  const getLtOrders = (useStock = true) => memo(`ltOrders|${useStock}`, () => {
+      const ctx = ltContext(useStock);
+      const names = new Map(db.prepare('SELECT id, name FROM customers').all().map((c) => [c.id, c.name]));
+      const cache = new Map();
+      const out = orderRows().filter((o) => !['Shipped', 'Delivered', 'Cancelled'].includes(o.status)).map((o) => {
+        const k = `${o.partNo}|${o.qty}`;
+        if (!cache.has(k)) cache.set(k, computeLeadTime(o.partNo, o.qty, ctx));
+        const c = cache.get(k);
+        const a = assess({ orderDate: o.orderDate, requestedDate: o.requestedDate, totalDays: c.totalDays });
+        return { ...o, customerName: names.get(o.customerId) || '', requiredDays: c.totalDays, materialDays: c.materialDays, productionDays: c.productionDays, shipDays: c.shipDays,
+          bottleneck: c.bottleneck?.partNo || null, bottleneckDays: c.bottleneck?.days ?? 0, missing: c.missing.length, ...a,
+          shortByDays: a.slackDays != null && a.slackDays < 0 ? -a.slackDays : 0 };
+      });
+      const rank = { short: 0, tight: 1, 'no-date': 2, ok: 3 };
+      out.sort((a, b) => rank[a.verdict] - rank[b.verdict] || (a.slackDays ?? 1e9) - (b.slackDays ?? 1e9));
+      const count = (v) => out.filter((o) => o.verdict === v).length;
+      return { today: today(), summary: { total: out.length, short: count('short'), tight: count('tight'), ok: count('ok'), noDate: count('no-date') }, orders: out };
+    }, { coreOnly: false });
   app.get('/api/lead-times/orders', verifyToken, (req, res) => {
-    const ctx = ltContext(req.query.useStock !== '0');
-    const names = new Map(db.prepare('SELECT id, name FROM customers').all().map((c) => [c.id, c.name]));
-    const cache = new Map();
-    const out = orderRows().filter((o) => !['Shipped', 'Delivered', 'Cancelled'].includes(o.status)).map((o) => {
-      const k = `${o.partNo}|${o.qty}`;
-      if (!cache.has(k)) cache.set(k, computeLeadTime(o.partNo, o.qty, ctx));
-      const c = cache.get(k);
-      const a = assess({ orderDate: o.orderDate, requestedDate: o.requestedDate, totalDays: c.totalDays });
-      return { ...o, customerName: names.get(o.customerId) || '', requiredDays: c.totalDays, materialDays: c.materialDays, productionDays: c.productionDays, shipDays: c.shipDays,
-        bottleneck: c.bottleneck?.partNo || null, bottleneckDays: c.bottleneck?.days ?? 0, missing: c.missing.length, ...a,
-        shortByDays: a.slackDays != null && a.slackDays < 0 ? -a.slackDays : 0 };
-    });
-    const rank = { short: 0, tight: 1, 'no-date': 2, ok: 3 };
-    out.sort((a, b) => rank[a.verdict] - rank[b.verdict] || (a.slackDays ?? 1e9) - (b.slackDays ?? 1e9));
-    const count = (v) => out.filter((o) => o.verdict === v).length;
-    res.json({ today: today(), summary: { total: out.length, short: count('short'), tight: count('tight'), ok: count('ok'), noDate: count('no-date') }, orders: out });
+    const useStock = req.query.useStock !== '0';
+    const all = getLtOrders(useStock);
+    const verdict = req.query.verdict ? String(req.query.verdict) : '';
+    const list = verdict ? all.orders.filter((o) => o.verdict === verdict) : all.orders;
+    const limit = Math.min(Number(req.query.limit) || 500, 20000); // summary always covers every open order
+    res.json({ today: all.today, summary: all.summary, shown: Math.min(list.length, limit), matching: list.length, orders: list.slice(0, limit) });
   });
 
   // ---- Customer 360 + activities (Salesforce-style account view) -----------
@@ -380,12 +426,11 @@ export function registerFeatureRoutes(app, writeAudit) {
     res.json({ ok: true });
   });
 
-  app.get('/api/customers/:id/360', verifyToken, (req, res) => {
-    const id = int(req.params.id);
+  const customer360 = (id) => {
     const customer = db.prepare('SELECT id, code, name, region, is_deleted as isDeleted FROM customers WHERE id=?').get(id);
     if (!customer) throw httpError(404, 'customer not found');
-    const fc = forecastRows().filter((r) => r.customerId === id); const od = orderRows().filter((r) => r.customerId === id);
-    const off = computeOffset(fc, od);
+    const od = orderRows().filter((r) => r.customerId === id);
+    const off = offsetFor({ customerId: id });
     const forecast = off.reduce((s, r) => s + r.forecast, 0); const orders = off.reduce((s, r) => s + r.orders, 0);
     const byMonth = new Map();
     for (const r of off) { const m = byMonth.get(r.monthKey) || { monthKey: r.monthKey, forecast: 0, orders: 0, gap: 0 }; m.forecast += r.forecast; m.orders += r.orders; m.gap += r.remaining; byMonth.set(r.monthKey, m); }
@@ -396,16 +441,141 @@ export function registerFeatureRoutes(app, writeAudit) {
       const c = computeLeadTime(o.partNo, o.qty, ctx); return { ...o, requiredDays: c.totalDays, ...assess({ orderDate: o.orderDate, requestedDate: o.requestedDate, totalDays: c.totalDays }) };
     });
     const activities = db.prepare('SELECT id, type, subject, notes, due_date as dueDate, status, owner, created_at as createdAt FROM activities WHERE customer_id=? ORDER BY (status=\'Open\') DESC, COALESCE(due_date,\'9999\'), id DESC LIMIT 50').all(id);
-    res.json({
+    const opps = db.prepare(`${OPP_SELECT} WHERE o.customer_id=? ORDER BY o.month_key`).all(id).map(withCategory);
+    return {
+      opportunities: opps, weightedPipeline: opps.filter((o) => !['Closed Won', 'Closed Lost'].includes(o.stage)).reduce((s2, o) => s2 + o.weightedQty, 0),
       customer, kpis: { forecast, orders, coverage: forecast ? Math.min(orders / forecast, 1) : null, openGap: off.reduce((s, r) => s + r.remaining, 0), openOrders: open.length, shortOrders: open.filter((o) => o.verdict === 'short').length, overdueTasks: activities.filter((a) => a.status === 'Open' && a.dueDate && a.dueDate < today()).length },
       months: [...byMonth.values()].sort((a, b) => a.monthKey.localeCompare(b.monthKey)), parts: [...byPart.values()].sort((a, b) => b.forecast - a.forecast).slice(0, 10),
       openOrders: open.sort((a, b) => (a.slackDays ?? 1e9) - (b.slackDays ?? 1e9)).slice(0, 20), activities,
-    });
+    };
+  };
+  app.get('/api/customers/:id/360', verifyToken, (req, res) => res.json(customer360(int(req.params.id))));
+
+  // ---- Opportunities / pipeline / weighted forecast -------------------------
+  const OPP_SELECT = `SELECT o.id, o.customer_id as customerId, c.name as customerName, o.name, o.part_no as partNo, o.month_key as monthKey, o.qty, o.stage, o.probability,
+    o.owner, o.note, o.converted_at as convertedAt, o.updated_at as updatedAt FROM opportunities o JOIN customers c ON c.id=o.customer_id`;
+  const withCategory = (o) => ({ ...o, category: stageInfo(o.stage)?.category, weightedQty: weighted(o) });
+
+  function oppInput(b, cur = {}) {
+    const name = String(b.name ?? cur.name ?? '').trim();
+    const customerId = int(b.customerId ?? cur.customer_id);
+    const stage = b.stage ?? cur.stage ?? 'Prospecting';
+    const monthKey = String(b.monthKey ?? cur.month_key ?? '').trim();
+    const partNo = (b.partNo !== undefined ? String(b.partNo || '').trim() : cur.part_no) || null;
+    const qty = Number(b.qty ?? cur.qty ?? 0);
+    const stageChanged = b.stage !== undefined && b.stage !== cur.stage;
+    const probability = b.probability !== undefined && b.probability !== '' ? Number(b.probability) : stageChanged || cur.probability == null ? stageInfo(stage)?.probability : cur.probability;
+    if (!name) throw httpError(400, 'name is required');
+    if (!db.prepare('SELECT 1 FROM customers WHERE id=?').get(customerId)) throw httpError(404, 'customer not found');
+    if (!stageInfo(stage)) throw httpError(400, `stage must be one of: ${STAGES.map((s) => s.name).join(', ')}`);
+    if (!MONTH_RE.test(monthKey)) throw httpError(400, 'monthKey must be YYYY-MM');
+    if (partNo && !db.prepare('SELECT 1 FROM products WHERE part_no=?').get(partNo)) throw httpError(404, 'part not found');
+    if (!validQty(qty)) throw httpError(400, 'qty must be a non-negative number');
+    if (!Number.isInteger(probability) || probability < 0 || probability > 100) throw httpError(400, 'probability must be a whole number 0-100');
+    return { name: name.slice(0, 200), customerId, stage, monthKey, partNo, qty: Math.round(qty), probability, note: b.note !== undefined ? (b.note ? String(b.note).slice(0, 1000) : null) : cur.note ?? null };
+  }
+
+  app.get('/api/opportunities', verifyToken, (req, res) => {
+    const { customerId, stage } = req.query; let sql = `${OPP_SELECT} WHERE 1=1`; const args = [];
+    if (customerId) { sql += ' AND o.customer_id=?'; args.push(int(customerId)); }
+    if (stage) { sql += ' AND o.stage=?'; args.push(String(stage)); }
+    res.json(db.prepare(`${sql} ORDER BY o.month_key, o.id LIMIT 1000`).all(...args).map(withCategory));
+  });
+
+  app.post('/api/opportunities', verifyToken, (req, res) => {
+    const v = oppInput(req.body || {});
+    const info = db.prepare('INSERT INTO opportunities (customer_id, name, part_no, month_key, qty, stage, probability, owner, note) VALUES (?,?,?,?,?,?,?,?,?)')
+      .run(v.customerId, v.name, v.partNo, v.monthKey, v.qty, v.stage, v.probability, req.user.username, v.note);
+    writeAudit(req.user.username, 'create', 'opportunities', String(info.lastInsertRowid), null, v);
+    res.status(201).json({ id: info.lastInsertRowid });
+  });
+
+  app.put('/api/opportunities/:id', verifyToken, (req, res) => {
+    const id = int(req.params.id); const cur = db.prepare('SELECT * FROM opportunities WHERE id=?').get(id);
+    if (!cur) throw httpError(404, 'opportunity not found');
+    if (cur.converted_at && (req.body?.qty !== undefined || req.body?.partNo !== undefined || req.body?.monthKey !== undefined)) throw httpError(409, 'Already converted to forecast; qty, part and month are locked');
+    const v = oppInput(req.body || {}, cur);
+    db.prepare("UPDATE opportunities SET name=?, customer_id=?, part_no=?, month_key=?, qty=?, stage=?, probability=?, note=?, updated_at=datetime('now') WHERE id=?")
+      .run(v.name, v.customerId, v.partNo, v.monthKey, v.qty, v.stage, v.probability, v.note, id);
+    if (v.stage !== cur.stage) writeAudit(req.user.username, 'stage', 'opportunities', String(id), { stage: cur.stage }, { stage: v.stage, probability: v.probability });
+    res.json({ ok: true });
+  });
+
+  app.delete('/api/opportunities/:id', verifyToken, (req, res) => {
+    const info = db.prepare('DELETE FROM opportunities WHERE id=?').run(int(req.params.id));
+    if (!info.changes) throw httpError(404, 'opportunity not found');
+    res.json({ ok: true });
+  });
+
+  // Closed Won -> add its quantity to the customer's forecast cell (once).
+  app.post('/api/opportunities/:id/convert', verifyToken, (req, res) => {
+    const id = int(req.params.id); const o = db.prepare('SELECT * FROM opportunities WHERE id=?').get(id);
+    if (!o) throw httpError(404, 'opportunity not found');
+    if (o.stage !== 'Closed Won') throw httpError(409, 'Only Closed Won opportunities can be converted to forecast');
+    if (!o.part_no) throw httpError(409, 'Set a part number before converting');
+    if (o.converted_at) throw httpError(409, 'Already converted');
+    db.transaction(() => {
+      db.prepare(`INSERT INTO forecast_rows (customer_id, part_no, month_key, qty) VALUES (?,?,?,?)
+        ON CONFLICT(customer_id, part_no, month_key) DO UPDATE SET qty=qty+excluded.qty, version_no=version_no+1, updated_at=datetime('now')`).run(o.customer_id, o.part_no, o.month_key, o.qty);
+      db.prepare("UPDATE opportunities SET converted_at=datetime('now'), updated_at=datetime('now') WHERE id=?").run(id);
+    })();
+    writeAudit(req.user.username, 'convert', 'opportunities', String(id), null, { partNo: o.part_no, monthKey: o.month_key, qty: o.qty });
+    res.json({ ok: true });
+  });
+
+  const getPipeline = () => {
+    const opps = db.prepare(`${OPP_SELECT} WHERE o.converted_at IS NULL OR o.stage<>'Closed Won'`).all().map(withCategory);
+    const fbm = {}; for (const r of forecastRows()) fbm[r.monthKey] = (fbm[r.monthKey] || 0) + r.qty;
+    // converted wins are already inside the forecast, so they are not counted twice
+    return { stages: STAGES, ...summarizePipeline(opps, fbm) };
+  };
+  app.get('/api/pipeline/summary', verifyToken, (_req, res) => res.json(getPipeline()));
+
+  // ---- Data-analysis assistant (rule-based, runs locally, read-only) ----------
+  app.get('/api/assistant', verifyToken, (req, res) => {
+    const q = String(req.query.q || '').slice(0, 300);
+    const lower = q.toLowerCase();
+    const byLength = (a, b) => b.length - a.length;
+    const data = {
+      findCustomer: () => {
+        const rows = db.prepare('SELECT id, code, name FROM customers WHERE is_deleted=0').all().sort((a, b) => byLength(a.name, b.name));
+        return rows.find((c) => c.name && lower.includes(c.name.toLowerCase())) || rows.find((c) => c.code && new RegExp(`(^|[^a-z0-9])${c.code.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|[^a-z0-9])`).test(lower)) || null;
+      },
+      findPart: () => db.prepare('SELECT part_no FROM products').all().map((r) => r.part_no).sort(byLength).find((pn) => lower.includes(pn.toLowerCase())) || null,
+      leadTime: (partNo) => computeLeadTime(partNo, 1, ltContext(true)),
+      partInfo: (partNo) => {
+        const off = offsetFor({ partNo });
+        const months = new Map();
+        for (const r of off) { const m = months.get(r.monthKey) || { monthKey: r.monthKey, forecast: 0, orders: 0, remaining: 0 }; m.forecast += r.forecast; m.orders += r.orders; m.remaining += r.remaining; months.set(r.monthKey, m); }
+        const sum = (k) => off.reduce((s2, r) => s2 + r[k], 0);
+        const forecast = sum('forecast'); const orders = sum('orders');
+        const stock = db.prepare('SELECT on_hand FROM inventory WHERE part_no=?').get(partNo);
+        const hasLt = db.prepare('SELECT 1 FROM lead_times WHERE part_no=?').get(partNo);
+        return { forecast, orders, remaining: sum('remaining'), coverage: forecast ? Math.min(orders / forecast, 1) : null, onHand: stock ? stock.on_hand : null,
+          leadDays: hasLt ? computeLeadTime(partNo, 1, ltContext(true)).totalDays : null, months: [...months.values()].sort((a, b) => (a.monthKey < b.monthKey ? -1 : 1)) };
+      },
+      customer360: (id) => customer360(id),
+      ltOrders: () => getLtOrders(true),
+      mrp: () => computeMrp({}),
+      pipeline: () => getPipeline(),
+      insights: () => getInsights({}),
+      monthInfo: (monthKey) => { const off = offsetFor({ from: monthKey, to: monthKey }); return { forecast: off.reduce((s2, r) => s2 + r.forecast, 0), orders: off.reduce((s2, r) => s2 + r.orders, 0), gap: off.reduce((s2, r) => s2 + r.remaining, 0) }; },
+      latestVersionChange: () => {
+        const saved = db.prepare('SELECT id, name FROM forecast_versions ORDER BY id DESC LIMIT 2').all().reverse();
+        if (!saved.length) return null;
+        const names = new Map(db.prepare('SELECT id, name FROM customers').all().map((c) => [c.id, c.name]));
+        const metas = [...saved.map((v) => ({ ref: String(v.id), name: v.name })), { ref: 'live', name: 'Live forecast' }];
+        return analyzeVersions(metas.map((m) => ({ ...m, rows: snapshotRows(m.ref) })), { customerNames: names });
+      },
+    };
+    // findCustomer / findPart look at the question text captured above
+    const out = answerQuestion(q, { ...data, findCustomer: (txt) => { void txt; return data.findCustomer(); }, findPart: (txt) => { void txt; return data.findPart(); } });
+    res.json(out);
   });
 
   // ---- Backup / restore (admin) -------------------------------------------
-  const BACKUP_TABLES = ['customers', 'products', 'boms', 'forecast_rows', 'orders', 'forecast_versions', 'forecast_version_rows', 'inventory', 'lead_times', 'activities'];
-  const OPTIONAL_TABLES = new Set(['lead_times', 'activities']); // absent in backups made before these existed
+  const BACKUP_TABLES = ['customers', 'products', 'boms', 'forecast_rows', 'orders', 'forecast_versions', 'forecast_version_rows', 'inventory', 'lead_times', 'activities', 'opportunities'];
+  const OPTIONAL_TABLES = new Set(['lead_times', 'activities', 'opportunities']); // absent in backups made before these existed
   const adminOnly = (req, _res, next) => (req.user?.role === 'admin' ? next() : next(httpError(403, 'Admin role required')));
 
   app.get('/api/backup', verifyToken, adminOnly, (req, res) => {
@@ -416,6 +586,7 @@ export function registerFeatureRoutes(app, writeAudit) {
   });
 
   app.post('/api/restore', verifyToken, adminOnly, (req, res) => {
+    clearFrozen();
     const b = req.body;
     if (b?.app !== 'dynamic-forecast-management' || b.version !== 1 || typeof b.tables !== 'object') throw httpError(400, 'Not a valid backup file');
     for (const t of BACKUP_TABLES) if (!Array.isArray(b.tables[t]) && !OPTIONAL_TABLES.has(t)) throw httpError(400, `Backup is missing table "${t}"`);

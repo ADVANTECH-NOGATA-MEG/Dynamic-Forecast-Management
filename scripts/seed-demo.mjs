@@ -10,7 +10,7 @@ const pick = (a) => a[Math.floor(rnd() * a.length)];
 const months = Array.from({ length: 6 }, (_, i) => { const d = new Date(Date.UTC(2026, 0 + i, 1)); return d.toISOString().slice(0, 7); });
 
 db.exec(`DELETE FROM forecast_version_rows; DELETE FROM forecast_versions; DELETE FROM orders; DELETE FROM forecast_rows;
-  DELETE FROM boms; DELETE FROM inventory; DELETE FROM products; DELETE FROM customers; DELETE FROM import_exceptions; DELETE FROM lead_times; DELETE FROM activities;`);
+  DELETE FROM boms; DELETE FROM inventory; DELETE FROM products; DELETE FROM customers; DELETE FROM import_exceptions; DELETE FROM lead_times; DELETE FROM opportunities; DELETE FROM activities;`);
 
 const customers = ['Acme Industrial', 'Borealis Robotics', 'Cobalt Medical', 'Delta Logistics', 'Evergreen Retail', 'Fuji Automation'];
 const insC = db.prepare('INSERT INTO customers (code, name, region) VALUES (?,?,?)');
@@ -80,5 +80,10 @@ const insA = db.prepare('INSERT INTO activities (customer_id, type, subject, not
 insA.run(cids[0], 'Meeting', 'Quarterly forecast review', 'Customer expects +25% in Q2', months[0] + '-28', 'Open', 'demo');
 insA.run(cids[0], 'Call', 'Confirm rush order feasibility', null, '2026-01-05', 'Open', 'demo');
 insA.run(cids[1], 'Email', 'Send revised delivery schedule', null, months[1] + '-10', 'Done', 'demo');
+
+const insOpp = db.prepare('INSERT INTO opportunities (customer_id, name, part_no, month_key, qty, stage, probability, owner) VALUES (?,?,?,?,?,?,?,?)');
+const STG = { Prospecting: 10, Qualification: 25, Proposal: 50, Negotiation: 75, 'Closed Won': 100, 'Closed Lost': 0 };
+const stageNames = Object.keys(STG);
+for (let i = 0; i < 14; i++) { const st = stageNames[i % 6]; insOpp.run(pick(cids), `New program ${i + 1}`, pick(fgs), months[1 + (i % 5)], 100 + Math.floor(rnd() * 900), st, STG[st], 'demo'); }
 
 console.log(JSON.stringify({ db: process.env.DB_PATH, customers: cids.length, forecastRows: db.prepare('SELECT COUNT(*) c FROM forecast_rows').get().c, orders: db.prepare('SELECT COUNT(*) c FROM orders').get().c, versions: 2 }));

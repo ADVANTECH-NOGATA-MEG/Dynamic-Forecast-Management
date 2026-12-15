@@ -15,9 +15,13 @@ import Exceptions from './pages/Exceptions.jsx';
 import Settings from './pages/Settings.jsx';
 import LeadTime from './pages/LeadTime.jsx';
 import Accounts from './pages/Accounts.jsx';
+import { ErrorBoundary } from './ErrorBoundary.jsx';
+import AssistantWidget from './components/AssistantWidget.jsx';
+import Pipeline from './pages/Pipeline.jsx';
+import VersionAnalysis from './pages/VersionAnalysis.jsx';
 
-const pages = ['dashboard', 'accounts', 'forecast', 'orders', 'leadtime', 'offset', 'waterfall', 'mrp', 'boms', 'customers', 'products', 'exceptions', 'logs', 'settings'];
-const TITLES = { dashboard: 'Dashboard', accounts: 'Customer 360', leadtime: 'Lead time', forecast: 'Forecast', orders: 'Orders', offset: 'Offset', waterfall: 'Versions & waterfall', mrp: 'Material forecast', boms: 'BOM', customers: 'Customers', products: 'Products', exceptions: 'Exceptions', logs: 'Audit logs', settings: 'Settings' };
+const pages = ['dashboard', 'accounts', 'pipeline', 'forecast', 'orders', 'leadtime', 'offset', 'waterfall', 'analysis', 'mrp', 'boms', 'customers', 'products', 'exceptions', 'logs', 'settings'];
+const TITLES = { dashboard: 'Dashboard', accounts: 'Customer 360', pipeline: 'Pipeline', leadtime: 'Lead time', forecast: 'Forecast', orders: 'Orders', offset: 'Offset', waterfall: 'Versions & waterfall', analysis: 'Version analysis', mrp: 'Material forecast', boms: 'BOM', customers: 'Customers', products: 'Products', exceptions: 'Exceptions', logs: 'Audit logs', settings: 'Settings' };
 
 function getRoute() {
   const hash = window.location.hash.replace(/^#\/?/, '');
@@ -68,8 +72,11 @@ export default function App() {
       </aside>
       <main>
         <header><div><small>Dynamic Forecast</small><h1>{TITLES[route]}</h1></div><div className="header-right"><LiveBadge /><div className="avatar">{user?.username?.[0]?.toUpperCase() || 'U'}</div></div></header>
+        <ErrorBoundary key={route}>
         {route === 'dashboard' && <Dashboard />}
         {route === 'accounts' && <Accounts />}
+        {route === 'analysis' && <VersionAnalysis />}
+        {route === 'pipeline' && <Pipeline />}
         {route === 'leadtime' && <LeadTime />}
         {route === 'forecast' && <Forecast />}
         {route === 'customers' && <Customers user={user} />}
@@ -82,7 +89,9 @@ export default function App() {
         {route === 'products' && <Products />}
         {route === 'logs' && <AuditLogs />}
         {route === 'settings' && <Settings user={user} />}
+        </ErrorBoundary>
       </main>
+      <ErrorBoundary><AssistantWidget /></ErrorBoundary>
     </div>
   );
 }

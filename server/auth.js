@@ -1,5 +1,6 @@
 import jwt from 'jsonwebtoken';
 import bcrypt from 'bcryptjs';
+import { promisify } from 'node:util';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -35,5 +36,50 @@ export function verifyToken(req, res, next) {
   }
 }
 
-export const hashPassword = (value) => bcrypt.hashSync(value, 10);
-export const checkPassword = (plain, hash) => bcrypt.compareSync(plain, hash);
+const scryptAsync = promisify(crypto.scrypt);
+const SCRYPT = { N: 16384, r: 8, p: 1, keylen: 32 };
+const isScrypt = (hash) => typeof hash === 'string' && hash.startsWith('scrypt$');
+const opts = { N: SCRYPT.N, r: SCRYPT.r, p: SCRYPT.p };
+
+// sync: only used at startup (admin bootstrap) and in tests
+export const hashPassword = (value) => {
+  const salt = crypto.randomBytes(16);
+  const key = crypto.scryptSync(value, salt, SCRYPT.keylen, opts);
+  return `scrypt$${salt.toString('hex')}$${key.toString('hex')}`;
+};
+
+export const checkPassword = (plain, hash) => {
+  if (!isScrypt(hash)) return bcrypt.compareSync(plain, hash); // legacy hashes keep working
+  const [, salt, key] = hash.split('$');
+  const got = crypto.scryptSync(plain, Buffer.from(salt, 'hex'), SCRYPT.keylen, opts);
+  return crypto.timingSafeEqual(got, Buffer.from(key, 'hex'));
+};
+
+export const needsRehash = (hash) => !isScrypt(hash);
+export async function rehash(plain) {
+  const salt = crypto.randomBytes(16);
+  const key = await scryptAsync(plain, salt, SCRYPT.keylen, opts);
+  return `scrypt$${salt.toString('hex')}$${key.toString('hex')}`;
+}
+
+// scrypt runs on libuv's thread pool, so a burst of logins does not block other requests.
+// Legacy bcrypt hashes are verified with the yielding async compare, behind a small concurrency limit.
+const MAX_HASHING = 6;
+let hashing = 0;
+const waiting = [];
+const slot = () => new Promise((resolve) => {
+  const go = () => { hashing += 1; resolve(); };
+  if (hashing < MAX_HASHING) go(); else waiting.push(go);
+});
+const release = () => { hashing -= 1; waiting.shift()?.(); };
+export async function checkPasswordAsync(plain, hash) {
+  await slot();
+  try {
+    if (isScrypt(hash)) {
+      const [, salt, key] = hash.split('$');
+      const got = await scryptAsync(plain, Buffer.from(salt, 'hex'), SCRYPT.keylen, opts);
+      return crypto.timingSafeEqual(got, Buffer.from(key, 'hex'));
+    }
+    return await new Promise((resolve, reject) => bcrypt.compare(plain, hash, (err, ok) => (err ? reject(err) : resolve(ok))));
+  } finally { release(); }
+}
