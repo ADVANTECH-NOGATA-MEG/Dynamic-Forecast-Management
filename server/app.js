@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { db, initDb } from './db.js';
 import { registerFeatureRoutes } from './features.js';
+import { changeNotifier, sseHandler } from './events.js';
 import { checkPassword, hashPassword, signToken, verifyToken } from './auth.js';
 
 const MAX_QTY = 1_000_000_000;
@@ -68,6 +69,7 @@ export function createApp() {
     next();
   });
   app.use(express.json({ limit: '5mb' }));
+  app.use(changeNotifier);
 
   // Naive in-memory brute-force protection for the login endpoint.
   const failures = new Map();
@@ -230,6 +232,7 @@ export function createApp() {
     res.json(db.prepare('SELECT * FROM audit_logs ORDER BY id DESC LIMIT ?').all(limit));
   });
 
+  app.get('/api/events', verifyToken, sseHandler);
   registerFeatureRoutes(app, writeAudit);
 
   const distDir = path.resolve(process.cwd(), process.env.DIST_DIR || 'dist');

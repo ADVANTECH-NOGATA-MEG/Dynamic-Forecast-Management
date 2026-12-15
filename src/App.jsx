@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { apiFetch } from './config/api.js';
+import { useLiveStatus } from './lib/hooks.js';
 import Dashboard from './pages/Dashboard.jsx';
 import Forecast from './pages/Forecast.jsx';
 import Customers from './pages/Customers.jsx';
@@ -11,13 +12,20 @@ import Mrp from './pages/Mrp.jsx';
 import Orders from './pages/Orders.jsx';
 import Boms from './pages/Boms.jsx';
 import Exceptions from './pages/Exceptions.jsx';
+import Settings from './pages/Settings.jsx';
 
-const pages = ['dashboard', 'forecast', 'orders', 'offset', 'waterfall', 'mrp', 'boms', 'customers', 'products', 'exceptions', 'logs'];
-const TITLES = { dashboard: 'Dashboard', forecast: 'Forecast', orders: 'Orders', offset: 'Offset', waterfall: 'Versions & waterfall', mrp: 'Material forecast', boms: 'BOM', customers: 'Customers', products: 'Products', exceptions: 'Exceptions', logs: 'Audit logs' };
+const pages = ['dashboard', 'forecast', 'orders', 'offset', 'waterfall', 'mrp', 'boms', 'customers', 'products', 'exceptions', 'logs', 'settings'];
+const TITLES = { dashboard: 'Dashboard', forecast: 'Forecast', orders: 'Orders', offset: 'Offset', waterfall: 'Versions & waterfall', mrp: 'Material forecast', boms: 'BOM', customers: 'Customers', products: 'Products', exceptions: 'Exceptions', logs: 'Audit logs', settings: 'Settings' };
 
 function getRoute() {
   const hash = window.location.hash.replace(/^#\/?/, '');
   return pages.includes(hash) ? hash : 'dashboard';
+}
+
+const LIVE_LABEL = { live: 'Live', connecting: 'Connecting…', offline: 'Reconnecting…', idle: '' };
+function LiveBadge() {
+  const s = useLiveStatus();
+  return s === 'idle' ? null : <span className={`live live-${s}`} title="Charts and comparisons update automatically when data changes">● {LIVE_LABEL[s]}</span>;
 }
 
 export default function App() {
@@ -29,6 +37,12 @@ export default function App() {
     const onHash = () => setRoute(getRoute());
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);
+  }, []);
+
+  useEffect(() => {
+    const expired = () => { setToken(null); setUser(null); };
+    window.addEventListener('df-auth-expired', expired);
+    return () => window.removeEventListener('df-auth-expired', expired);
   }, []);
 
   const logout = () => {
@@ -51,7 +65,7 @@ export default function App() {
         <button className="logout" onClick={logout}>Sign out</button>
       </aside>
       <main>
-        <header><div><small>Dynamic Forecast</small><h1>{TITLES[route]}</h1></div><div className="avatar">{user?.username?.[0]?.toUpperCase() || 'U'}</div></header>
+        <header><div><small>Dynamic Forecast</small><h1>{TITLES[route]}</h1></div><div className="header-right"><LiveBadge /><div className="avatar">{user?.username?.[0]?.toUpperCase() || 'U'}</div></div></header>
         {route === 'dashboard' && <Dashboard />}
         {route === 'forecast' && <Forecast />}
         {route === 'customers' && <Customers user={user} />}
@@ -63,6 +77,7 @@ export default function App() {
         {route === 'exceptions' && <Exceptions />}
         {route === 'products' && <Products />}
         {route === 'logs' && <AuditLogs />}
+        {route === 'settings' && <Settings user={user} />}
       </main>
     </div>
   );

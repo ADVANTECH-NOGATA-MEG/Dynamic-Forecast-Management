@@ -137,3 +137,10 @@ describe('login rate limiting', () => {
     expect(last.status).toBe(429);
   });
 });
+
+describe('auth hardening', () => {
+  it('rejects a tampered token', async () => {
+    const res = await fetch(`${base}/api/bootstrap`, { headers: { Authorization: `Bearer ${token}x` } });
+    expect(res.status).toBe(401);
+  });
+});

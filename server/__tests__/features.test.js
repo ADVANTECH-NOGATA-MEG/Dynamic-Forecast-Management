@@ -137,3 +137,51 @@ describe('BOM + MRP', () => {
     expect((await call('/api/import-exceptions')).data).toHaveLength(0);
   });
 });
+
+describe('insights, by-part offset, timeline, risk, backup', () => {
+  it('computes insights: at-risk customers, heatmap and rule findings', async () => {
+    const r = (await call('/api/insights')).data;
+    expect(r.kpis.totalForecast).toBeGreaterThan(0);
+    expect(r.kpis.netUncovered).toBeGreaterThan(0);
+    expect(r.heatmap.rows.length).toBeGreaterThan(0);
+    expect(Array.isArray(r.findings)).toBe(true);
+    expect(r.regions.length).toBeGreaterThan(0);
+  });
+
+  it('by-part offset has gross/orders/net rows and cumulative net', async () => {
+    const r = (await call('/api/offset/by-part')).data;
+    expect(r.months.length).toBeGreaterThan(0);
+    const p = r.parts[0];
+    expect(p.totals.net).toBeLessThanOrEqual(p.totals.gross);
+    const last = r.months.at(-1);
+    expect(r.all.cumulativeNet[last]).toBe(r.months.reduce((s, m) => s + r.all.net[m], 0));
+  });
+
+  it('timeline compares versions with the live forecast', async () => {
+    const v = (await call('/api/versions')).data[0].id;
+    const t = (await call(`/api/compare/timeline?versions=${v},live`)).data;
+    expect(t.series).toHaveLength(2);
+    expect(t.data[0]).toHaveProperty('Live forecast');
+    expect((await call('/api/compare/timeline?versions=9999')).status).toBe(404);
+  });
+
+  it('mrp rows carry a risk score and top drivers', async () => {
+    const c = (await call('/api/mrp')).data.components.find((x) => x.partNo === 'CHIP');
+    expect(c.risk.score).toBeGreaterThanOrEqual(0);
+    expect(['Stable', 'Moderate', 'High', 'Critical']).toContain(c.risk.band);
+    expect(c.drivers.length).toBeGreaterThan(0);
+  });
+
+  it('backs up and restores the database', async () => {
+    const backup = (await call('/api/backup')).data;
+    expect(backup.tables.products.length).toBeGreaterThan(0);
+    const before = (await call('/api/bootstrap')).data;
+    await call('/api/products', { method: 'POST', body: { partNo: 'TEMP-ONLY' } });
+    expect((await call('/api/restore', { method: 'POST', body: { nope: 1 } })).status).toBe(400);
+    expect((await call('/api/restore', { method: 'POST', body: backup })).data.ok).toBe(true);
+    const after = (await call('/api/bootstrap')).data;
+    expect(after.products.some((p) => p.partNo === 'TEMP-ONLY')).toBe(false);
+    expect(after.products.length).toBe(before.products.length);
+    expect(after.forecastRows.length).toBe(before.forecastRows.length);
+  });
+});

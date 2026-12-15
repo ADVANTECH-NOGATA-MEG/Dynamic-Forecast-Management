@@ -9,6 +9,10 @@ export async function apiFetch(path, options = {}) {
 
   const response = await fetch(`${API_BASE_URL}${path}`, { ...fetchOptions, headers });
   const payload = await response.json().catch(() => ({}));
+  if (response.status === 401 && token && !path.startsWith('/api/auth/')) {
+    localStorage.removeItem('df_token'); localStorage.removeItem('df_user');
+    window.dispatchEvent(new Event('df-auth-expired'));
+  }
   if (!response.ok) throw new Error(payload.error || `Request failed (${response.status})`);
   return payload;
 }

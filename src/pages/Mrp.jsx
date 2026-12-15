@@ -31,19 +31,21 @@ export default function Mrp() {
         <input placeholder="From (YYYY-MM)" value={f.from} onChange={set('from')} />
         <input placeholder="To (YYYY-MM)" value={f.to} onChange={set('to')} />
         <label className="chk"><input type="checkbox" checked={onlyShort} onChange={(e) => setOnlyShort(e.target.checked)} /> Shortages only</label>
-        <button className="ghost" disabled={!comps.length} onClick={() => downloadCsv('material-forecast.csv', ['Component', ...months, 'Total', 'On hand', 'Balance', 'Shortage', 'First short month'], comps.map((c) => [c.partNo, ...months.map((m) => c.months[m] || 0), c.total, c.onHand, c.balance, c.shortage, c.firstShortMonth || '']))}>Export CSV</button>
+        <button className="ghost" disabled={!comps.length} onClick={() => downloadCsv('material-forecast.csv', ['Component', ...months, 'Total', 'On hand', 'Balance', 'Shortage', 'First short month', 'Risk score', 'Risk band', 'Reasoning', 'Top drivers'], comps.map((c) => [c.partNo, ...months.map((m) => c.months[m] || 0), c.total, c.onHand, c.balance, c.shortage, c.firstShortMonth || '', c.risk.score, c.risk.band, c.risk.reason, c.drivers.map((x) => x.fg).join(' / ')]))}>Export CSV</button>
       </div>
       {data?.warnings.map((w) => <div className="error" key={w}>{w}</div>)}
       {data?.noBom.length > 0 && <div className="warn">No BOM defined for: {data.noBom.join(', ')} — their materials are not included.</div>}
       {loading && !data ? 'Loading…' : (
         <div className="scroll"><table>
-          <thead><tr><th>Component</th>{months.map((m) => <th key={m} className="num">{m}</th>)}<th className="num">Total</th><th className="num">On hand</th><th className="num">Balance</th><th>Status</th></tr></thead>
+          <thead><tr><th>Component</th>{months.map((m) => <th key={m} className="num">{m}</th>)}<th className="num">Total</th><th className="num">On hand</th><th className="num">Balance</th><th>Risk</th><th>Top drivers</th><th>Status</th></tr></thead>
           <tbody>{comps.map((c) => (
             <tr key={c.partNo} className={c.shortage ? 'row-short' : ''}>
               <td>{c.partNo}</td>{months.map((m) => <td key={m} className="num">{fmt(c.months[m] || 0)}</td>)}
               <td className="num"><b>{fmt(c.total)}</b></td>
               <td className="num"><input className="cell" type="number" min="0" defaultValue={c.onHand} key={`${c.partNo}-${c.onHand}`} onBlur={(e) => Number(e.target.value) !== c.onHand && saveStock(c.partNo, e.target.value)} /></td>
               <td className={`num ${c.balance < 0 ? 'neg' : ''}`}>{fmt(c.balance)}</td>
+              <td><span className={`badge band-${c.risk.band}`} title={c.risk.reason}>{c.risk.band} {c.risk.score}</span></td>
+              <td className="hint">{c.drivers.map((x) => x.fg).join(', ') || '-'}{c.driverCount > 3 ? ` +${c.driverCount - 3}` : ''}</td>
               <td>{c.shortage ? <span className="badge b-over">Short {fmt(c.shortage)} from {c.firstShortMonth}</span> : <span className="badge b-covered">OK</span>}</td>
             </tr>))}</tbody>
         </table>{!comps.length && <p className="hint">No component demand. Add BOMs and forecast first.</p>}</div>

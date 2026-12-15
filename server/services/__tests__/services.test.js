@@ -2,7 +2,8 @@
 import { describe, it, expect } from 'vitest';
 import { computeOffset, summarizeOffset } from '../offset.js';
 import { compareSnapshots, toWaterfallBars } from '../waterfall.js';
-import { explodeDemand, summarizeComponents } from '../mrp.js';
+import { explodeDemand, summarizeComponents, riskScore } from '../mrp.js';
+import { computeInsights, ruleEngine, offsetByPart } from '../insights.js';
 
 const f = (customerId, partNo, monthKey, qty) => ({ customerId, partNo, monthKey, qty });
 
@@ -74,5 +75,47 @@ describe('mrp', () => {
   it('finds shortages against stock month by month', () => {
     const [c] = summarizeComponents([{ partNo: 'C', monthKey: '2026-01', qty: 40 }, { partNo: 'C', monthKey: '2026-02', qty: 40 }], { C: 50 });
     expect(c).toMatchObject({ total: 80, onHand: 50, balance: -30, shortage: 30, firstShortMonth: '2026-02' });
+  });
+});
+
+describe('risk score', () => {
+  it('weights dependency, volume and volatility 30/30/40', () => {
+    expect(riskScore({ drivers: 0, total: 0, months: {} }).score).toBe(0);
+    const hi = riskScore({ drivers: 5, total: 1e6, months: { a: 1, b: 100, c: 1 } });
+    expect(hi.score).toBeGreaterThanOrEqual(80); expect(hi.band).toBe('Critical');
+    expect(riskScore({ drivers: 5, total: 0, months: { a: 10, b: 10 } })).toMatchObject({ score: 30, band: 'Moderate' });
+  });
+});
+
+describe('insights', () => {
+  const rows = computeOffset(
+    [f(1, 'A', '2026-01', 100), f(2, 'A', '2026-01', 100), f(3, 'B', '2026-01', 50)],
+    [f(1, 'A', '2026-01', 90), f(2, 'A', '2026-01', 10)],
+  );
+  const customers = [{ id: 1, name: 'One', region: 'Asia' }, { id: 2, name: 'Two', region: 'EMEA' }, { id: 3, name: 'Three', region: 'Asia' }];
+  const ins = computeInsights(rows, customers);
+  it('finds at-risk customers below 30% coverage, worst first', () => {
+    expect(ins.atRisk.map((c) => c.name)).toEqual(['Three', 'Two']);
+    expect(ins.kpis.atRiskCount).toBe(2);
+  });
+  it('computes net uncovered demand and shares', () => {
+    expect(ins.kpis).toMatchObject({ totalForecast: 250, totalOrders: 100, netUncovered: 150 });
+    expect(ins.kpis.coverage).toBeCloseTo(0.4);
+    expect(ins.regions.find((r) => r.region === 'Asia').customers).toBe(2);
+  });
+  it('ranks top gap products and builds a heatmap', () => {
+    expect(ins.topGapProducts[0].partNo).toBe('A');
+    expect(ins.heatmap.rows[0].cells[0]).toBeGreaterThan(0);
+  });
+  it('rule engine flags low coverage and concentration', () => {
+    const f1 = ruleEngine({ coverage: 0.2, top5Share: 0.6 }, []);
+    expect(f1.map((x) => x.id)).toEqual(['coverage', 'concentration']);
+    expect(f1[0].severity).toBe('high');
+    expect(ruleEngine({ coverage: 0.9, top5Share: 0.1 }, [])).toEqual([]);
+  });
+  it('by-part view has cumulative net', () => {
+    const v = offsetByPart(rows);
+    expect(v.parts.find((p) => p.partNo === 'A').net['2026-01']).toBe(100);
+    expect(v.all.cumulativeNet['2026-01']).toBe(150);
   });
 });

@@ -2,6 +2,7 @@ import { db } from './db.js';
 import { verifyToken } from './auth.js';
 import { computeOffset, summarizeOffset } from './services/offset.js';
 import { compareSnapshots, toWaterfallBars } from './services/waterfall.js';
+import { computeInsights, offsetByPart } from './services/insights.js';
 import { explodeDemand, summarizeComponents } from './services/mrp.js';
 
 const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
@@ -104,6 +105,21 @@ export function registerFeatureRoutes(app, writeAudit) {
     res.json({ rows, summary: summarizeOffset(rows), byMonth: [...byMonth.values()].sort((a, b) => a.monthKey.localeCompare(b.monthKey)), basis: basis || 'remaining' });
   });
 
+  app.get('/api/offset/by-part', verifyToken, (req, res) => {
+    const { from, to, customerId } = req.query;
+    let fc = forecastRows().filter((r) => inRange(r, from, to)); let od = orderRows().filter((r) => inRange(r, from, to));
+    if (customerId) { fc = fc.filter((r) => r.customerId === int(customerId)); od = od.filter((r) => r.customerId === int(customerId)); }
+    res.json(offsetByPart(computeOffset(fc, od)));
+  });
+
+  app.get('/api/insights', verifyToken, (req, res) => {
+    const { from, to } = req.query;
+    const rows = computeOffset(forecastRows().filter((r) => inRange(r, from, to)), orderRows().filter((r) => inRange(r, from, to)));
+    const customers = db.prepare('SELECT id, name, region FROM customers WHERE is_deleted=0').all();
+    const active = new Set(customers.map((c) => c.id));
+    res.json(computeInsights(rows.filter((r) => active.has(r.customerId)), customers));
+  });
+
   // ---- Versions + waterfall ----------------------------------------------
   app.get('/api/versions', verifyToken, (_req, res) => {
     res.json(db.prepare('SELECT id, name, note, created_by as createdBy, total_qty as totalQty, created_at as createdAt FROM forecast_versions ORDER BY id DESC').all());
@@ -148,6 +164,20 @@ export function registerFeatureRoutes(app, writeAudit) {
       ? { ...result, steps: result.steps.map((s) => ({ ...s, label: names.get(s.label) || s.label })) }
       : result;
     res.json({ ...labelled, by, bars: toWaterfallBars(labelled) });
+  });
+
+  // Monthly totals per version (or 'live') for the multi-version timeline chart.
+  app.get('/api/compare/timeline', verifyToken, (req, res) => {
+    const refs = String(req.query.versions || 'live').split(',').map((x) => x.trim()).filter(Boolean).slice(0, 6);
+    const series = refs.map((ref) => {
+      const rows = snapshotRows(ref);
+      const byMonth = {};
+      for (const r of rows) byMonth[r.monthKey] = (byMonth[r.monthKey] || 0) + Number(r.qty);
+      const name = ref === 'live' ? 'Live forecast' : db.prepare('SELECT name FROM forecast_versions WHERE id=?').get(int(ref)).name;
+      return { ref, name, byMonth, total: rows.reduce((s, r) => s + Number(r.qty), 0) };
+    });
+    const months = [...new Set(series.flatMap((s) => Object.keys(s.byMonth)))].sort();
+    res.json({ months, series, data: months.map((m) => ({ monthKey: m, ...Object.fromEntries(series.map((s) => [s.name, s.byMonth[m] || 0])) })) });
   });
 
   // ---- BOM / inventory / MRP ---------------------------------------------
@@ -208,6 +238,37 @@ export function registerFeatureRoutes(app, writeAudit) {
     const stock = Object.fromEntries(db.prepare('SELECT part_no, on_hand FROM inventory').all().map((r) => [r.part_no, r.on_hand]));
     const months = [...new Set(exploded.rows.map((r) => r.monthKey))].sort();
     res.json({ months, components: summarizeComponents(exploded.rows, stock), warnings: exploded.warnings, noBom: exploded.noBom, basis: basis || 'remaining' });
+  });
+
+  // ---- Backup / restore (admin) -------------------------------------------
+  const BACKUP_TABLES = ['customers', 'products', 'boms', 'forecast_rows', 'orders', 'forecast_versions', 'forecast_version_rows', 'inventory'];
+  const adminOnly = (req, _res, next) => (req.user?.role === 'admin' ? next() : next(httpError(403, 'Admin role required')));
+
+  app.get('/api/backup', verifyToken, adminOnly, (req, res) => {
+    const tables = Object.fromEntries(BACKUP_TABLES.map((t) => [t, db.prepare(`SELECT * FROM ${t}`).all()]));
+    writeAudit(req.user.username, 'backup', 'database', null, null, Object.fromEntries(Object.entries(tables).map(([k, v]) => [k, v.length])));
+    res.set('Content-Disposition', `attachment; filename="forecast-backup-${new Date().toISOString().slice(0, 10)}.json"`);
+    res.json({ app: 'dynamic-forecast-management', version: 1, exportedAt: new Date().toISOString(), tables });
+  });
+
+  app.post('/api/restore', verifyToken, adminOnly, (req, res) => {
+    const b = req.body;
+    if (b?.app !== 'dynamic-forecast-management' || b.version !== 1 || typeof b.tables !== 'object') throw httpError(400, 'Not a valid backup file');
+    for (const t of BACKUP_TABLES) if (!Array.isArray(b.tables[t])) throw httpError(400, `Backup is missing table "${t}"`);
+    const counts = {};
+    db.transaction(() => {
+      // children first, then parents; foreign keys stay enforced
+      for (const t of [...BACKUP_TABLES].reverse()) db.prepare(`DELETE FROM ${t}`).run();
+      for (const t of BACKUP_TABLES) {
+        const rows = b.tables[t]; counts[t] = rows.length;
+        if (!rows.length) continue;
+        const cols = db.prepare(`PRAGMA table_info(${t})`).all().map((c) => c.name);
+        const ins = db.prepare(`INSERT INTO ${t} (${cols.join(',')}) VALUES (${cols.map((c) => `@${c}`).join(',')})`);
+        for (const r of rows) ins.run(Object.fromEntries(cols.map((c) => [c, r[c] ?? null])));
+      }
+    })();
+    writeAudit(req.user.username, 'restore', 'database', null, null, counts);
+    res.json({ ok: true, counts });
   });
 
   // ---- Import exceptions --------------------------------------------------

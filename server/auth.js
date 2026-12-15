@@ -1,16 +1,22 @@
 import jwt from 'jsonwebtoken';
 import bcrypt from 'bcryptjs';
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 
-const JWT_SECRET = process.env.JWT_SECRET || (process.env.NODE_ENV === 'production'
-  ? null
-  : crypto.randomBytes(32).toString('hex'));
+// Development: persist a generated secret next to the local database so restarts keep users signed in.
+function devSecret() {
+  const file = path.resolve(process.env.JWT_SECRET_FILE || path.join(path.dirname(process.env.DB_PATH || path.join('data', 'app.db')), '.jwt-secret'));
+  try { return fs.readFileSync(file, 'utf8').trim() || null; } catch { /* create below */ }
+  const secret = crypto.randomBytes(32).toString('hex');
+  try { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, secret, { mode: 0o600 }); } catch { console.warn('[auth] could not persist JWT secret; tokens will be invalid after restart'); }
+  return secret;
+}
+
+const JWT_SECRET = process.env.JWT_SECRET || (process.env.NODE_ENV === 'production' ? null : devSecret());
 
 if (!JWT_SECRET) {
   throw new Error('JWT_SECRET is required when NODE_ENV=production');
-}
-if (process.env.NODE_ENV !== 'production' && !process.env.JWT_SECRET) {
-  console.warn('[auth] JWT_SECRET is not set; tokens will be invalid after restart');
 }
 
 export function signToken(user) {

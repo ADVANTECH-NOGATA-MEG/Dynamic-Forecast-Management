@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { Bar, BarChart, CartesianGrid, Cell, LabelList, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import { Bar, BarChart, CartesianGrid, Cell, LabelList, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import { useBaseline } from '../lib/baseline.js';
 import { apiFetch } from '../config/api.js';
 import { Notice } from '../components/ui.jsx';
 import { fmt, qs, useApi, useLookups } from '../lib/hooks.js';
@@ -10,6 +11,7 @@ const COLOR = { total: '#475569', up: '#16a34a', down: '#dc2626' };
 export default function Waterfall() {
   const { customerName } = useLookups();
   const [tick, setTick] = useState(0);
+  const [baseline, setBaseline] = useBaseline();
   const versions = useApi('/api/versions', [tick]);
   const [f, setF] = useState({ from: '', to: 'live', by: 'customer', month: '' });
   const [save, setSave] = useState({ name: '', note: '' });
@@ -25,6 +27,9 @@ export default function Waterfall() {
   const remove = (v) => window.confirm(`Delete version "${v.name}"?`) && run(() => apiFetch(`/api/versions/${v.id}`, { method: 'DELETE' }), 'Version deleted');
 
   const d = ready && wf.data?.bars ? wf.data : null;
+  const refs = ready ? [...new Set([f.from, f.to])].join(',') : '';
+  const tl = useApi(ready ? `/api/compare/timeline?versions=${refs}` : null);
+  const LINES = ['#94a3b8', '#315ee7', '#14b8a6', '#f59e0b'];
   return (
     <section className="panel">
       <h2>Forecast versions & waterfall</h2>
@@ -63,6 +68,12 @@ export default function Waterfall() {
               </BarChart>
             </ResponsiveContainer></div>
           ) : <p className="hint">No difference between these two versions.</p>}
+          {tl.data?.data.length > 0 && (
+            <div className="chart"><h3>Monthly trend per version</h3><ResponsiveContainer width="100%" height={260}>
+              <LineChart data={tl.data.data}><CartesianGrid strokeDasharray="3 3" /><XAxis dataKey="monthKey" /><YAxis /><Tooltip /><Legend />
+                {tl.data.series.map((x, i) => <Line key={x.ref} dataKey={x.name} stroke={LINES[i % LINES.length]} strokeWidth={x.ref === 'live' ? 3 : 2} dot={false} isAnimationActive={false} />)}
+              </LineChart></ResponsiveContainer></div>
+          )}
           {d.cells.length > 0 && (
             <>
               <div className="inline"><h3>Changed cells</h3>
@@ -77,7 +88,7 @@ export default function Waterfall() {
       <h3>Saved versions</h3>
       <table><thead><tr><th>Name</th><th>Note</th><th className="num">Total qty</th><th>Created</th><th /></tr></thead>
         <tbody>{list.map((v) => <tr key={v.id}><td>{v.name}</td><td>{v.note || '-'}</td><td className="num">{fmt(v.totalQty)}</td><td>{v.createdAt} · {v.createdBy}</td>
-          <td className="actions"><button className="ghost" onClick={() => setF({ ...f, from: String(v.id), to: 'live' })}>Compare to live</button><button className="danger" onClick={() => remove(v)}>Delete</button></td></tr>)}</tbody></table>
+          <td className="actions"><button className="ghost" onClick={() => setF({ ...f, from: String(v.id), to: 'live' })}>Compare to live</button><button className={String(v.id) === baseline ? '' : 'ghost'} onClick={() => setBaseline(String(v.id) === baseline ? '' : v.id)}>{String(v.id) === baseline ? '★ Dashboard baseline' : 'Pin as baseline'}</button><button className="danger" onClick={() => remove(v)}>Delete</button></td></tr>)}</tbody></table>
       {!list.length && <p className="hint">No versions yet.</p>}
     </section>
   );

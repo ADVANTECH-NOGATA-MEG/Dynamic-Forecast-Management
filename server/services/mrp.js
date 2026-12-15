@@ -37,18 +37,33 @@ export function explodeDemand(demand, boms, { maxDepth = 8 } = {}) {
   return { rows, warnings: [...warnings], noBom: [...noBom].sort() };
 }
 
+// Legacy risk score (0-100): dependency 30% + volume 30% + volatility 40%.
+export function riskScore({ drivers = 0, total = 0, months = {} }) {
+  const dep = Math.min((drivers / 5) * 100, 100) * 0.3;
+  const vol = Math.min((total / 1e6) * 100, 100) * 0.3;
+  const vals = Object.values(months).filter((v) => v > 0);
+  let cv = 0;
+  if (vals.length > 1) { const mean = vals.reduce((a, b) => a + b, 0) / vals.length; cv = mean ? Math.sqrt(vals.reduce((a, b) => a + (b - mean) ** 2, 0) / vals.length) / mean : 0; }
+  const volat = Math.min((cv / 0.5) * 100, 100) * 0.4;
+  const score = Math.round(dep + vol + volat);
+  const band = score >= 80 ? 'Critical' : score >= 60 ? 'High' : score >= 30 ? 'Moderate' : 'Stable';
+  return { score, band, reason: `Dependency ${drivers} FG (${dep.toFixed(0)}/30), Volume (${vol.toFixed(0)}/30), Volatility (${volat.toFixed(0)}/40)` };
+}
+
 // Demand grouped per component with a monthly series and a stock-based shortage check.
 export function summarizeComponents(rows, stock = {}) {
   const byPart = new Map();
   for (const r of rows) {
-    const e = byPart.get(r.partNo) || { partNo: r.partNo, months: {}, total: 0 };
+    const e = byPart.get(r.partNo) || { partNo: r.partNo, months: {}, total: 0, drivers: new Map() };
     e.months[r.monthKey] = (e.months[r.monthKey] || 0) + r.qty; e.total += r.qty;
+    for (const src of r.sources || []) e.drivers.set(src.fg, (e.drivers.get(src.fg) || 0) + src.qty);
     byPart.set(r.partNo, e);
   }
   return [...byPart.values()].map((e) => {
     const onHand = Number(stock[e.partNo] ?? 0);
     let bal = onHand; let firstShortMonth = null;
     for (const m of Object.keys(e.months).sort()) { bal -= e.months[m]; if (bal < 0 && !firstShortMonth) firstShortMonth = m; }
-    return { ...e, onHand, balance: bal, shortage: Math.max(-bal, 0), firstShortMonth };
+    const drivers = [...e.drivers].map(([fg, qty]) => ({ fg, qty })).sort((a, b) => b.qty - a.qty);
+    return { partNo: e.partNo, months: e.months, total: e.total, drivers: drivers.slice(0, 3), driverCount: drivers.length, risk: riskScore({ drivers: drivers.length, total: e.total, months: e.months }), onHand, balance: bal, shortage: Math.max(-bal, 0), firstShortMonth };
   }).sort((a, b) => b.shortage - a.shortage || b.total - a.total);
 }
