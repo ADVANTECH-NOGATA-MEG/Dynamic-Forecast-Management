@@ -5,8 +5,15 @@ import Forecast from './pages/Forecast.jsx';
 import Customers from './pages/Customers.jsx';
 import Products from './pages/Products.jsx';
 import AuditLogs from './pages/AuditLogs.jsx';
+import Offset from './pages/Offset.jsx';
+import Waterfall from './pages/Waterfall.jsx';
+import Mrp from './pages/Mrp.jsx';
+import Orders from './pages/Orders.jsx';
+import Boms from './pages/Boms.jsx';
+import Exceptions from './pages/Exceptions.jsx';
 
-const pages = ['dashboard', 'forecast', 'customers', 'products', 'logs'];
+const pages = ['dashboard', 'forecast', 'orders', 'offset', 'waterfall', 'mrp', 'boms', 'customers', 'products', 'exceptions', 'logs'];
+const TITLES = { dashboard: 'Dashboard', forecast: 'Forecast', orders: 'Orders', offset: 'Offset', waterfall: 'Versions & waterfall', mrp: 'Material forecast', boms: 'BOM', customers: 'Customers', products: 'Products', exceptions: 'Exceptions', logs: 'Audit logs' };
 
 function getRoute() {
   const hash = window.location.hash.replace(/^#\/?/, '');
@@ -39,15 +46,21 @@ export default function App() {
       <aside>
         <div className="brand">DF<span>MS</span></div>
         <nav>
-          {pages.map((page) => <a key={page} className={route === page ? 'active' : ''} href={`#/${page}`}>{page}</a>)}
+          {pages.map((page) => <a key={page} className={route === page ? 'active' : ''} href={`#/${page}`}>{TITLES[page]}</a>)}
         </nav>
         <button className="logout" onClick={logout}>Sign out</button>
       </aside>
       <main>
-        <header><div><small>Dynamic Forecast</small><h1>{route}</h1></div><div className="avatar">{user?.username?.[0]?.toUpperCase() || 'U'}</div></header>
+        <header><div><small>Dynamic Forecast</small><h1>{TITLES[route]}</h1></div><div className="avatar">{user?.username?.[0]?.toUpperCase() || 'U'}</div></header>
         {route === 'dashboard' && <Dashboard />}
         {route === 'forecast' && <Forecast />}
         {route === 'customers' && <Customers user={user} />}
+        {route === 'orders' && <Orders />}
+        {route === 'offset' && <Offset />}
+        {route === 'waterfall' && <Waterfall />}
+        {route === 'mrp' && <Mrp />}
+        {route === 'boms' && <Boms />}
+        {route === 'exceptions' && <Exceptions />}
         {route === 'products' && <Products />}
         {route === 'logs' && <AuditLogs />}
       </main>

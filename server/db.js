@@ -65,6 +65,42 @@ export function initDb() {
     CREATE INDEX IF NOT EXISTS idx_forecast_customer ON forecast_rows(customer_id);
     CREATE INDEX IF NOT EXISTS idx_forecast_part ON forecast_rows(part_no);
 
+    CREATE TABLE IF NOT EXISTS orders (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      order_no TEXT NOT NULL,
+      customer_id INTEGER NOT NULL,
+      part_no TEXT NOT NULL,
+      month_key TEXT NOT NULL,
+      qty INTEGER NOT NULL,
+      status TEXT NOT NULL DEFAULT 'Confirmed',
+      updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+      UNIQUE(order_no, part_no)
+    );
+    CREATE INDEX IF NOT EXISTS idx_orders_cell ON orders(customer_id, part_no, month_key);
+
+    CREATE TABLE IF NOT EXISTS forecast_versions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      note TEXT,
+      created_by TEXT,
+      total_qty INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE TABLE IF NOT EXISTS forecast_version_rows (
+      version_id INTEGER NOT NULL REFERENCES forecast_versions(id) ON DELETE CASCADE,
+      customer_id INTEGER NOT NULL,
+      part_no TEXT NOT NULL,
+      month_key TEXT NOT NULL,
+      qty INTEGER NOT NULL,
+      PRIMARY KEY (version_id, customer_id, part_no, month_key)
+    );
+
+    CREATE TABLE IF NOT EXISTS inventory (
+      part_no TEXT PRIMARY KEY,
+      on_hand INTEGER NOT NULL DEFAULT 0,
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
     CREATE TABLE IF NOT EXISTS import_exceptions (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       source TEXT NOT NULL,

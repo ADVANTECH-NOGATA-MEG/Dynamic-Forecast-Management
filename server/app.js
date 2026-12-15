@@ -3,6 +3,7 @@ import cors from 'cors';
 import fs from 'node:fs';
 import path from 'node:path';
 import { db, initDb } from './db.js';
+import { registerFeatureRoutes } from './features.js';
 import { checkPassword, hashPassword, signToken, verifyToken } from './auth.js';
 
 const MAX_QTY = 1_000_000_000;
@@ -159,6 +160,8 @@ export function createApp() {
     if (!before) throw httpError(404, 'customer not found');
     db.transaction(() => {
       db.prepare('DELETE FROM forecast_rows WHERE customer_id=?').run(id);
+      db.prepare('DELETE FROM orders WHERE customer_id=?').run(id);
+      db.prepare('DELETE FROM forecast_version_rows WHERE customer_id=?').run(id);
       db.prepare('DELETE FROM customers WHERE id=?').run(id);
     })();
     writeAudit(req.user.username, 'delete', 'customers', String(id), before, null);
@@ -226,6 +229,8 @@ export function createApp() {
     const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 500, 1), 1000);
     res.json(db.prepare('SELECT * FROM audit_logs ORDER BY id DESC LIMIT ?').all(limit));
   });
+
+  registerFeatureRoutes(app, writeAudit);
 
   const distDir = path.resolve(process.cwd(), process.env.DIST_DIR || 'dist');
   if (fs.existsSync(distDir)) {
