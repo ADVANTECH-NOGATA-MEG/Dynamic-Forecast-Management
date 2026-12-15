@@ -9,6 +9,9 @@ export default defineConfig({
   server: {
     port: 5173,
     strictPort: true,
+    proxy: {
+      '/api': 'http://127.0.0.1:8787'
+    },
     headers: {
       'Service-Worker-Allowed': '/'
     }
@@ -18,6 +21,8 @@ export default defineConfig({
     strictPort: true
   },
   build: {
+    // The original (pre-recreation) production bundle lives in dist/; rebuilds go here.
+    outDir: process.env.BUILD_OUT_DIR || 'dist-rebuild',
     chunkSizeWarningLimit: 600,
     rollupOptions: {
       output: {

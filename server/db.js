@@ -2,14 +2,16 @@ import Database from 'better-sqlite3';
 import fs from 'node:fs';
 import path from 'node:path';
 
-const dataDir = path.resolve(process.cwd(), 'data');
-if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
-
-const dbPath = path.join(dataDir, 'app.db');
+const dbPath = process.env.DB_PATH
+  ? path.resolve(process.env.DB_PATH)
+  : path.join(path.resolve(process.cwd(), 'data'), 'app.db');
+fs.mkdirSync(path.dirname(dbPath), { recursive: true });
 export const db = new Database(dbPath);
 
 export function initDb() {
   db.pragma('journal_mode = WAL');
+  db.pragma('synchronous = NORMAL');
+  db.pragma('foreign_keys = ON');
   db.exec(`
     CREATE TABLE IF NOT EXISTS users (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -60,6 +62,9 @@ export function initDb() {
       UNIQUE(customer_id, part_no, month_key)
     );
 
+    CREATE INDEX IF NOT EXISTS idx_forecast_customer ON forecast_rows(customer_id);
+    CREATE INDEX IF NOT EXISTS idx_forecast_part ON forecast_rows(part_no);
+
     CREATE TABLE IF NOT EXISTS import_exceptions (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       source TEXT NOT NULL,
@@ -86,4 +91,6 @@ export function initDb() {
   if (!customerCols.includes('region')) {
     db.exec("ALTER TABLE customers ADD COLUMN region TEXT NOT NULL DEFAULT 'Asia'");
   }
+
+  db.exec('CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_logs(created_at)');
 }
