@@ -1,15 +1,17 @@
 import 'dotenv/config';
-import { createClient } from '@supabase/supabase-js';
+import path from 'node:path';
+import Database from 'better-sqlite3';
 
-const supabaseUrl = process.env.VITE_SUPABASE_URL;
-const supabaseKey = process.env.VITE_SUPABASE_ANON_KEY;
-
-if (!supabaseUrl || !supabaseKey) {
-    console.error('Missing VITE_SUPABASE_URL or VITE_SUPABASE_ANON_KEY');
-    process.exit(1);
-}
-
-const supabase = createClient(supabaseUrl, supabaseKey);
+// Seeds mock orders into the LOCAL SQLite database (data/app.db, or DB_PATH).
+const db = new Database(process.env.DB_PATH ? path.resolve(process.env.DB_PATH) : path.resolve('data', 'app.db'));
+db.exec(`CREATE TABLE IF NOT EXISTS detailed_orders (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  order_id INTEGER NOT NULL,
+  customer_name TEXT NOT NULL,
+  amount REAL NOT NULL,
+  status TEXT NOT NULL,
+  order_date TEXT NOT NULL
+)`);
 
 function randomInt(min, max) {
     return Math.floor(Math.random() * (max - min + 1)) + min;
@@ -40,29 +42,15 @@ function generateOrders(count = 100) {
     return orders;
 }
 
-async function generateOrderData() {
+function generateOrderData() {
     const orders = generateOrders();
-
     console.log(`Generated ${orders.length} mock orders`);
 
-    const detailedOrdersToInsert = orders.map(order => ({
-        order_id: order.id,
-        customer_name: order.customer,
-        amount: order.amount,
-        status: order.status,
-        order_date: order.date
-    }));
-
-    console.log(`Inserting ${detailedOrdersToInsert.length} mock detailed_orders...`);
-    const { error: dError } = await supabase
-        .from('detailed_orders')
-        .insert(detailedOrdersToInsert);
-
-    if (dError) {
-        console.error('Error inserting detailed_orders:', dError);
-    } else {
-        console.log('Detailed orders successfully inserted!');
-    }
+    const insert = db.prepare('INSERT INTO detailed_orders (order_id, customer_name, amount, status, order_date) VALUES (?, ?, ?, ?, ?)');
+    db.transaction(() => {
+        for (const o of orders) insert.run(o.id, o.customer, o.amount, o.status, o.date);
+    })();
+    console.log('Detailed orders successfully inserted into the local database!');
 }
 
 generateOrderData();
