@@ -12,7 +12,7 @@ export default function AssistantWidget() {
   const [busy, setBusy] = useState(false);
   const end = useRef(null); const box = useRef(null);
 
-  useEffect(() => { sessionStorage.setItem(KEY, JSON.stringify(msgs.slice(-40))); end.current?.scrollIntoView({ block: 'end' }); }, [msgs, open]);
+  useEffect(() => { sessionStorage.setItem(KEY, JSON.stringify(msgs.slice(-40))); end.current?.scrollIntoView?.({ block: 'end' }); }, [msgs, open]);
   useEffect(() => { if (open) box.current?.focus(); }, [open]);
 
   const send = async (q) => {
