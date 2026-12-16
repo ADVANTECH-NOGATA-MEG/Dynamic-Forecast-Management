@@ -174,5 +174,15 @@ export function initDb() {
   if (!orderCols.includes('order_date')) db.exec('ALTER TABLE orders ADD COLUMN order_date TEXT');
   if (!orderCols.includes('requested_date')) db.exec('ALTER TABLE orders ADD COLUMN requested_date TEXT');
 
+  const userCols = db.prepare('PRAGMA table_info(users)').all().map((c) => c.name);
+  for (const [col, ddl] of [['display_name', 'TEXT'], ['email', 'TEXT'], ['active', 'INTEGER NOT NULL DEFAULT 1'], ['token_version', 'INTEGER NOT NULL DEFAULT 0'], ['must_change_password', 'INTEGER NOT NULL DEFAULT 0'], ['last_login_at', 'TEXT']]) {
+    if (!userCols.includes(col)) db.exec(`ALTER TABLE users ADD COLUMN ${col} ${ddl}`);
+  }
+  db.exec(`CREATE TABLE IF NOT EXISTS user_customers (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    customer_id INTEGER NOT NULL,
+    PRIMARY KEY (user_id, customer_id)
+  )`);
+
   db.exec('CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_logs(created_at)');
 }

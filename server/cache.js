@@ -48,7 +48,8 @@ export function apiCache(req, res, next) {
   return verifyToken(req, res, () => {
     const gzip = /\bgzip\b/.test(req.headers['accept-encoding'] || '');
     const coreOnly = CORE_ONLY_READ.test(req.path);
-    const hit = entries.get(req.originalUrl);
+    const key = `${req.scopeKey || ''}|${req.originalUrl}`; // restricted users must never get another user's cached answer
+    const hit = entries.get(key);
     if (hit && hit.core === core && (hit.coreOnly || hit.aux === aux) && Date.now() - hit.at < TTL_MS) { cacheStats.hits += 1; return send(res, hit, gzip); }
     cacheStats.misses += 1;
     const vCore = core; const vAux = aux; const json = res.json.bind(res);
@@ -56,7 +57,7 @@ export function apiCache(req, res, next) {
       if (res.statusCode !== 200) return json(payload);
       const body = Buffer.from(JSON.stringify(payload));
       const entry = { core: vCore, aux: vAux, coreOnly, at: Date.now(), body, gz: null };
-      const store = () => { if (vCore === core && (coreOnly || vAux === aux) && body.length <= MAX_BODY) { if (entries.size >= MAX_ENTRIES) entries.clear(); entries.set(req.originalUrl, entry); } };
+      const store = () => { if (vCore === core && (coreOnly || vAux === aux) && body.length <= MAX_BODY) { if (entries.size >= MAX_ENTRIES) entries.clear(); entries.set(key, entry); } };
       res.set('Content-Type', 'application/json; charset=utf-8'); res.set('X-Cache', 'MISS'); res.set('Vary', 'Accept-Encoding');
       if (gzip && body.length > 1024) {
         return zlib.gzip(body, { level: 4 }, (err, gz) => {

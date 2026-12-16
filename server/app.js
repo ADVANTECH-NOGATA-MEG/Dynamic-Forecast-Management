@@ -5,6 +5,8 @@ import path from 'node:path';
 import { db, initDb } from './db.js';
 import { registerFeatureRoutes } from './features.js';
 import { apiCache, cacheStats } from './cache.js';
+import { guard, requireInScope } from './rbac.js';
+import { registerUserRoutes } from './users.js';
 import { changeNotifier, clientCount, sseHandler } from './events.js';
 import { checkPassword, checkPasswordAsync, hashPassword, needsRehash, rehash, signToken, verifyToken } from './auth.js';
 
@@ -28,8 +30,10 @@ export function ensureAdmin() {
     }
     db.prepare('INSERT INTO users (username, password_hash, role) VALUES (?, ?, ?)')
       .run('admin', hashPassword(password || 'admin'), 'admin');
-  } else if (password && !checkPassword(password, row.password_hash)) {
-    db.prepare('UPDATE users SET password_hash=? WHERE username=?').run(hashPassword(password), 'admin');
+  } else if (password) {
+    // ADMIN_PASSWORD doubles as the recovery switch: it always restores the built-in administrator account
+    if (!checkPassword(password, row.password_hash)) db.prepare('UPDATE users SET password_hash=?, token_version=token_version+1 WHERE username=?').run(hashPassword(password), 'admin');
+    db.prepare("UPDATE users SET role='admin', active=1 WHERE username='admin'").run();
   }
 }
 
@@ -70,6 +74,7 @@ export function createApp() {
     next();
   });
   app.use(express.json({ limit: '5mb' }));
+  app.use('/api', guard); // authentication + role/customer-scope authorization for every API call, before any cache
   app.use('/api', apiCache); // must precede changeNotifier so caches are cleared before clients are told to refetch
   app.use(changeNotifier);
 
@@ -103,18 +108,21 @@ export function createApp() {
       console.warn(`[auth] failed login for user "${String(username || '').trim().slice(0, 40)}" from ${ip}`); // never log the password
       return res.status(401).json({ error: 'Invalid credentials' });
     }
+    if (user.active === 0) { writeAudit(user.username, 'login-denied', 'users', String(user.id), null, { reason: 'disabled' }); return res.status(403).json({ error: 'This account is disabled. Contact an administrator.' }); }
     failures.delete(ip);
+    db.prepare("UPDATE users SET last_login_at=datetime('now') WHERE id=?").run(user.id);
     if (needsRehash(user.password_hash)) rehash(String(password)).then((h) => db.prepare('UPDATE users SET password_hash=? WHERE id=?').run(h, user.id)).catch(() => {}); // move legacy bcrypt users to scrypt
-    return res.json({ token: signToken(user), user: { id: user.id, username: user.username, role: user.role } });
+    return res.json({ token: signToken(user), user: { id: user.id, username: user.username, role: user.role, displayName: user.display_name, mustChange: !!user.must_change_password } });
    } catch (e) { return next(e); }
   });
 
-  app.get('/api/bootstrap', verifyToken, (_req, res) => {
+  app.get('/api/bootstrap', verifyToken, (req, res) => {
+    const mine = (rows, key) => (req.scope ? rows.filter((r) => req.scope.has(r[key])) : rows);
     res.json({
-      customers: db.prepare('SELECT id, code, name, region, is_deleted as isDeleted FROM customers').all(),
+      customers: mine(db.prepare('SELECT id, code, name, region, is_deleted as isDeleted FROM customers').all(), 'id'),
       products: db.prepare('SELECT id, part_no as partNo, description FROM products').all(),
-      boms: db.prepare('SELECT top_part_no as topPartNo, component_part_no as componentPartNo, qty FROM boms').all(),
-      forecastRows: db.prepare('SELECT customer_id as customerId, part_no as partNo, month_key as monthKey, qty FROM forecast_rows').all(),
+      boms: req.scope ? [] : db.prepare('SELECT top_part_no as topPartNo, component_part_no as componentPartNo, qty FROM boms').all(),
+      forecastRows: mine(db.prepare('SELECT customer_id as customerId, part_no as partNo, month_key as monthKey, qty FROM forecast_rows').all(), 'customerId'),
     });
   });
 
@@ -193,6 +201,7 @@ export function createApp() {
     const qty = Number(req.body?.qty ?? 0);
     if (!Number.isInteger(customerId) || !partNo || !monthKey) throw httpError(400, 'customerId/partNo/monthKey required');
     if (!validQty(qty)) throw httpError(400, 'invalid qty');
+    requireInScope(req, customerId);
     if (!db.prepare('SELECT 1 FROM customers WHERE id=?').get(customerId)) throw httpError(404, 'customer not found');
     stmts.upsertCell.run(customerId, partNo, monthKey, Math.round(qty));
     writeAudit(req.user.username, 'upsert', 'forecast_rows', `${customerId}_${partNo}_${monthKey}`, null, { qty: Math.round(qty) });
@@ -200,6 +209,7 @@ export function createApp() {
   });
 
   app.post('/api/forecast/import', verifyToken, (req, res) => {
+    if (req.scope) throw httpError(403, 'Bulk import is not available for customer-restricted accounts');
     const { rows = [], exceptions = [] } = req.body || {};
     if (!Array.isArray(rows) || !Array.isArray(exceptions)) throw httpError(400, 'rows and exceptions must be arrays');
     if (rows.length > MAX_IMPORT_ROWS) throw httpError(413, `too many rows (max ${MAX_IMPORT_ROWS})`);
@@ -247,6 +257,7 @@ export function createApp() {
     const m = process.memoryUsage(); const lag = Math.max(0, lagMax); lagMax = 0;
     res.json({ uptimeSec: Math.round(process.uptime()), rssMb: Math.round(m.rss / 1048576), heapMb: Math.round(m.heapUsed / 1048576), liveClients: clientCount(), cache: { ...cacheStats }, eventLoopLagMs: lag });
   });
+  registerUserRoutes(app, { verifyToken, writeAudit });
   registerFeatureRoutes(app, writeAudit);
 
   const distDir = path.resolve(process.cwd(), process.env.DIST_DIR || 'dist');

@@ -4,6 +4,7 @@ import { computeOffset, summarizeOffset } from './services/offset.js';
 import { compareSnapshots, toWaterfallBars } from './services/waterfall.js';
 import { computeInsights, offsetByPart } from './services/insights.js';
 import { STAGES, stageInfo, summarizePipeline, weighted } from './services/pipeline.js';
+import { requireInScope, scopeRows } from './rbac.js';
 import { answerQuestion } from './services/assistant.js';
 import { analyzeVersions } from './services/versionAnalysis.js';
 import { memo } from './cache.js';
@@ -54,7 +55,7 @@ export function registerFeatureRoutes(app, writeAudit) {
   // ---- Orders -------------------------------------------------------------
   app.get('/api/orders', verifyToken, (req, res) => {
     const { from, to, customerId, partNo, q } = req.query;
-    let rows = orderRows().filter((r) => inRange(r, from, to));
+    let rows = scopeRows(req, orderRows()).filter((r) => inRange(r, from, to));
     if (customerId) rows = rows.filter((r) => r.customerId === int(customerId));
     if (partNo) rows = rows.filter((r) => r.partNo === partNo);
     if (q) {
@@ -131,7 +132,7 @@ export function registerFeatureRoutes(app, writeAudit) {
   // ---- Offset -------------------------------------------------------------
   app.get('/api/offset', verifyToken, (req, res) => {
     const { status, basis } = req.query;
-    let rows = offsetFor(req.query);
+    let rows = scopeRows(req, offsetFor(req.query));
     if (status) rows = rows.filter((r) => r.status === status);
     const byMonth = new Map();
     for (const r of rows) {
@@ -392,6 +393,7 @@ export function registerFeatureRoutes(app, writeAudit) {
     let sql = `SELECT a.id, a.customer_id as customerId, c.name as customerName, a.type, a.subject, a.notes, a.due_date as dueDate, a.status, a.owner, a.created_at as createdAt, a.completed_at as completedAt
       FROM activities a JOIN customers c ON c.id=a.customer_id WHERE 1=1`; const args = [];
     if (customerId) { sql += ' AND a.customer_id=?'; args.push(int(customerId)); }
+    if (req.scope) sql += ` AND a.customer_id IN (${[...req.scope, -1].map(Number).join(',')})`;
     if (status) { sql += ' AND a.status=?'; args.push(String(status)); }
     sql += " ORDER BY (a.status='Open') DESC, COALESCE(a.due_date,'9999') ASC, a.id DESC LIMIT 500";
     res.json(db.prepare(sql).all(...args));
@@ -400,6 +402,7 @@ export function registerFeatureRoutes(app, writeAudit) {
   app.post('/api/activities', verifyToken, (req, res) => {
     const b = req.body || {}; const subject = String(b.subject || '').trim(); const type = TYPES.includes(b.type) ? b.type : 'Note';
     if (!subject) throw httpError(400, 'subject is required');
+    requireInScope(req, int(b.customerId));
     if (!db.prepare('SELECT 1 FROM customers WHERE id=?').get(int(b.customerId))) throw httpError(404, 'customer not found');
     if (b.dueDate && !isDate(b.dueDate)) throw httpError(400, 'dueDate must be YYYY-MM-DD');
     const status = b.status === 'Done' ? 'Done' : 'Open';
@@ -411,6 +414,7 @@ export function registerFeatureRoutes(app, writeAudit) {
   app.put('/api/activities/:id', verifyToken, (req, res) => {
     const id = int(req.params.id); const cur = db.prepare('SELECT * FROM activities WHERE id=?').get(id);
     if (!cur) throw httpError(404, 'activity not found');
+    requireInScope(req, cur.customer_id);
     const b = req.body || {};
     const status = b.status ? (b.status === 'Done' ? 'Done' : 'Open') : cur.status;
     if (b.dueDate && !isDate(b.dueDate)) throw httpError(400, 'dueDate must be YYYY-MM-DD');
@@ -421,12 +425,15 @@ export function registerFeatureRoutes(app, writeAudit) {
   });
 
   app.delete('/api/activities/:id', verifyToken, (req, res) => {
+    const act = db.prepare('SELECT customer_id FROM activities WHERE id=?').get(int(req.params.id));
+    if (act) requireInScope(req, act.customer_id);
     const info = db.prepare('DELETE FROM activities WHERE id=?').run(int(req.params.id));
     if (!info.changes) throw httpError(404, 'activity not found');
     res.json({ ok: true });
   });
 
-  const customer360 = (id) => {
+  const customer360 = (id, req) => {
+    if (req) requireInScope(req, id);
     const customer = db.prepare('SELECT id, code, name, region, is_deleted as isDeleted FROM customers WHERE id=?').get(id);
     if (!customer) throw httpError(404, 'customer not found');
     const od = orderRows().filter((r) => r.customerId === id);
@@ -449,7 +456,7 @@ export function registerFeatureRoutes(app, writeAudit) {
       openOrders: open.sort((a, b) => (a.slackDays ?? 1e9) - (b.slackDays ?? 1e9)).slice(0, 20), activities,
     };
   };
-  app.get('/api/customers/:id/360', verifyToken, (req, res) => res.json(customer360(int(req.params.id))));
+  app.get('/api/customers/:id/360', verifyToken, (req, res) => res.json(customer360(int(req.params.id), req)));
 
   // ---- Opportunities / pipeline / weighted forecast -------------------------
   const OPP_SELECT = `SELECT o.id, o.customer_id as customerId, c.name as customerName, o.name, o.part_no as partNo, o.month_key as monthKey, o.qty, o.stage, o.probability,
@@ -478,12 +485,14 @@ export function registerFeatureRoutes(app, writeAudit) {
   app.get('/api/opportunities', verifyToken, (req, res) => {
     const { customerId, stage } = req.query; let sql = `${OPP_SELECT} WHERE 1=1`; const args = [];
     if (customerId) { sql += ' AND o.customer_id=?'; args.push(int(customerId)); }
+    if (req.scope) sql += ` AND o.customer_id IN (${[...req.scope, -1].map(Number).join(',')})`;
     if (stage) { sql += ' AND o.stage=?'; args.push(String(stage)); }
     res.json(db.prepare(`${sql} ORDER BY o.month_key, o.id LIMIT 1000`).all(...args).map(withCategory));
   });
 
   app.post('/api/opportunities', verifyToken, (req, res) => {
     const v = oppInput(req.body || {});
+    requireInScope(req, v.customerId);
     const info = db.prepare('INSERT INTO opportunities (customer_id, name, part_no, month_key, qty, stage, probability, owner, note) VALUES (?,?,?,?,?,?,?,?,?)')
       .run(v.customerId, v.name, v.partNo, v.monthKey, v.qty, v.stage, v.probability, req.user.username, v.note);
     writeAudit(req.user.username, 'create', 'opportunities', String(info.lastInsertRowid), null, v);
@@ -493,8 +502,10 @@ export function registerFeatureRoutes(app, writeAudit) {
   app.put('/api/opportunities/:id', verifyToken, (req, res) => {
     const id = int(req.params.id); const cur = db.prepare('SELECT * FROM opportunities WHERE id=?').get(id);
     if (!cur) throw httpError(404, 'opportunity not found');
+    requireInScope(req, cur.customer_id);
     if (cur.converted_at && (req.body?.qty !== undefined || req.body?.partNo !== undefined || req.body?.monthKey !== undefined)) throw httpError(409, 'Already converted to forecast; qty, part and month are locked');
     const v = oppInput(req.body || {}, cur);
+    requireInScope(req, v.customerId);
     db.prepare("UPDATE opportunities SET name=?, customer_id=?, part_no=?, month_key=?, qty=?, stage=?, probability=?, note=?, updated_at=datetime('now') WHERE id=?")
       .run(v.name, v.customerId, v.partNo, v.monthKey, v.qty, v.stage, v.probability, v.note, id);
     if (v.stage !== cur.stage) writeAudit(req.user.username, 'stage', 'opportunities', String(id), { stage: cur.stage }, { stage: v.stage, probability: v.probability });
@@ -502,6 +513,8 @@ export function registerFeatureRoutes(app, writeAudit) {
   });
 
   app.delete('/api/opportunities/:id', verifyToken, (req, res) => {
+    const opp = db.prepare('SELECT customer_id FROM opportunities WHERE id=?').get(int(req.params.id));
+    if (opp) requireInScope(req, opp.customer_id);
     const info = db.prepare('DELETE FROM opportunities WHERE id=?').run(int(req.params.id));
     if (!info.changes) throw httpError(404, 'opportunity not found');
     res.json({ ok: true });
@@ -511,6 +524,7 @@ export function registerFeatureRoutes(app, writeAudit) {
   app.post('/api/opportunities/:id/convert', verifyToken, (req, res) => {
     const id = int(req.params.id); const o = db.prepare('SELECT * FROM opportunities WHERE id=?').get(id);
     if (!o) throw httpError(404, 'opportunity not found');
+    requireInScope(req, o.customer_id);
     if (o.stage !== 'Closed Won') throw httpError(409, 'Only Closed Won opportunities can be converted to forecast');
     if (!o.part_no) throw httpError(409, 'Set a part number before converting');
     if (o.converted_at) throw httpError(409, 'Already converted');
@@ -569,7 +583,8 @@ export function registerFeatureRoutes(app, writeAudit) {
       },
     };
     // findCustomer / findPart look at the question text captured above
-    const out = answerQuestion(q, { ...data, findCustomer: (txt) => { void txt; return data.findCustomer(); }, findPart: (txt) => { void txt; return data.findPart(); } });
+    const lang = ['zh-TW', 'ja', 'en'].includes(req.query.lang) ? req.query.lang : undefined;
+    const out = answerQuestion(q, { ...data, findCustomer: (txt) => { void txt; return data.findCustomer(); }, findPart: (txt) => { void txt; return data.findPart(); } }, lang);
     res.json(out);
   });
 

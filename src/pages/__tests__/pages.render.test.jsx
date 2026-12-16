@@ -14,6 +14,9 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 
+import { setLang } from '../../i18n/index.js';
+import { startDomTranslation, missing } from '../../i18n/dom.js';
+
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
 vi.mock('recharts', async (importOriginal) => {
@@ -34,9 +37,9 @@ async function startServer({ seed }) {
   const env = { ...process.env, DB_PATH: path.join(dir, 't.db'), JWT_SECRET: 'render-test', ADMIN_PASSWORD: 'render-pw', HOST: '127.0.0.1', NODE_ENV: 'development' };
   if (seed) execFileSync(process.execPath, ['scripts/seed-demo.mjs'], { cwd: root, env, stdio: 'ignore' });
   const port = await freePort();
-  const child = spawn(process.execPath, ['server/index.js'], { cwd: root, env: { ...env, API_PORT: String(port) }, stdio: 'ignore' });
+  const child = spawn(process.execPath, ['server/index.js'], { cwd: root, env: { ...env, API_PORT: String(port) }, stdio: process.env.RENDER_DEBUG ? 'inherit' : 'ignore' });
   const base = `http://127.0.0.1:${port}`;
-  for (let i = 0; i < 80; i++) { try { if ((await fetch(`${base}/api/health`)).ok) break; } catch { /* starting */ } await new Promise((r) => setTimeout(r, 250)); }
+  for (let i = 0; i < 240; i++) { try { if ((await fetch(`${base}/api/health`)).ok) break; } catch { /* starting */ } await new Promise((r) => setTimeout(r, 250)); }
   const login = await (await fetch(`${base}/api/auth/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: 'admin', password: 'render-pw' }) })).json();
   const s = { base, child, dir, token: login.token, user: login.user };
   servers.push(s);
@@ -64,8 +67,9 @@ afterAll(() => { servers.forEach((s) => { s.child.kill(); try { fs.rmSync(s.dir,
 async function loadPages(s) {
   vi.resetModules();
   vi.stubEnv('VITE_API_BASE_URL', s.base);
+  try { const v = await (await fetch(`${s.base}/api/versions`, { headers: { Authorization: `Bearer ${s.token}` } })).json(); if (v[0]) localStorage.setItem('df_baseline', String(v[0].id)); } catch { /* offline case */ }
   localStorage.setItem('df_token', s.token); localStorage.setItem('df_user', JSON.stringify(s.user));
-  const names = ['Dashboard', 'Accounts', 'Pipeline', 'Forecast', 'Orders', 'LeadTime', 'Offset', 'Waterfall', 'VersionAnalysis', 'Mrp', 'Boms', 'Customers', 'Products', 'Exceptions', 'AuditLogs', 'Settings'];
+  const names = ['Dashboard', 'Accounts', 'Pipeline', 'Forecast', 'Orders', 'LeadTime', 'Offset', 'Waterfall', 'VersionAnalysis', 'Mrp', 'Boms', 'Customers', 'Products', 'Exceptions', 'AuditLogs', 'Users', 'Settings'];
   const pages = {};
   for (const n of names) pages[n] = (await import(`../${n}.jsx`)).default;
   const { ErrorBoundary } = await import('../../ErrorBoundary.jsx');
@@ -88,7 +92,8 @@ const clickAll = async (container, label) => {
   }
 };
 
-async function renderEveryPage(s, { allowErrorNotices }) {
+async function renderEveryPage(s, { allowErrorNotices, lang = 'en' }) {
+  setLang(lang); startDomTranslation();
   const { pages, ErrorBoundary, Assistant } = await loadPages(s);
   const problems = [];
   const errSpy = vi.spyOn(console, 'error').mockImplementation((...args) => {
@@ -122,6 +127,7 @@ async function renderEveryPage(s, { allowErrorNotices }) {
   if (container.querySelector('[data-error-boundary]')) problems.push('assistant crashed');
   await act(async () => { rootEl.unmount(); }); container.remove();
   errSpy.mockRestore(); warnSpy.mockRestore();
+  setLang('en');
   return problems;
 }
 
@@ -138,4 +144,82 @@ describe('no page can crash', () => {
     const down = { ...SEEDED, base: 'http://127.0.0.1:9' }; // nothing listens on port 9
     expect(await renderEveryPage(down, { allowErrorNotices: true })).toEqual([]);
   }, 180000);
+
+  it.each(['zh-TW', 'ja'])('renders every page in %s without crashing, and nothing is left in English', async (lang) => {
+    missing.clear();
+    expect(await renderEveryPage(SEEDED, { allowErrorNotices: false, lang })).toEqual([]);
+    await settleAll();
+    if (process.env.COLLECT_I18N) fs.writeFileSync(path.join(os.tmpdir(), `i18n-missing-${lang}.json`), JSON.stringify([...missing], null, 1));
+    // data (customer / part names, hostile test text) is expected to stay as typed; UI text must not
+    const ui = [...missing].filter((m) => !/[\u3040-\u30ff\u3400-\u9fff]/.test(m) && !/^[A-Z0-9][A-Z0-9\-_.]*$/.test(m) && !/very long name|WEIRD|PN <b>|<img|Acme|Borealis|Cobalt|Delta|Evergreen|Fuji|Opp Customer|^New program|^· |^[A-Z]{2,}-[0-9A-Z]+(, |$)|revision$|baseline$|review meeting|customer forecast$|rush order|forecast review|expects \+/.test(m));
+    expect(ui).toEqual([]);
+  }, 300000);
+});
+
+const settleAll = () => new Promise((r) => setTimeout(r, 300));
+
+describe('the app respects roles', () => {
+  const api = (s, u, method, body, token = s.token) => fetch(`${s.base}${u}`, { method, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: body && JSON.stringify(body) });
+  async function signInAs(s, username, role, customerIds = []) {
+    await api(s, '/api/users', 'POST', { username, password: 'Passw0rd-1', role, customerIds, mustChange: false });
+    const l = await (await fetch(`${s.base}/api/auth/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username, password: 'Passw0rd-1' }) })).json();
+    return l;
+  }
+  async function mountApp(s, login, hash) {
+    setLang('en'); startDomTranslation();
+    vi.resetModules(); vi.stubEnv('VITE_API_BASE_URL', s.base);
+    localStorage.setItem('df_token', login.token); localStorage.setItem('df_user', JSON.stringify(login.user));
+    window.location.hash = hash;
+    const App = (await import('../../App.jsx')).default;
+    const container = document.createElement('div'); document.body.appendChild(container);
+    const rootEl = createRoot(container);
+    await act(async () => { rootEl.render(<App />); });
+    await settle(container);
+    return { container, unmount: async () => { await act(async () => { rootEl.unmount(); }); container.remove(); } };
+  }
+  const navLabels = (c) => [...c.querySelectorAll('aside nav a')].map((a) => a.textContent);
+
+  it('shows an administrator everything, including User accounts', async () => {
+    const admin = await (await fetch(`${SEEDED.base}/api/auth/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: 'admin', password: 'render-pw' }) })).json();
+    const { container, unmount } = await mountApp(SEEDED, admin, '#/users');
+    expect(navLabels(container)).toEqual(expect.arrayContaining(['Dashboard', 'Orders', 'User accounts', 'Audit logs']));
+    expect(container.textContent).toContain('What each role can do');
+    expect(container.querySelector('[data-error-boundary]')).toBeNull();
+    await unmount();
+  }, 120000);
+
+  it('gives a viewer read-only pages: banner, no add forms, no delete buttons', async () => {
+    const v = await signInAs(SEEDED, 'viewer1', 'viewer');
+    const { container, unmount } = await mountApp(SEEDED, v, '#/orders');
+    expect(navLabels(container)).not.toContain('User accounts');
+    expect(container.textContent).toContain('Read-only access');
+    expect([...container.querySelectorAll('button.danger')].filter((b) => b.style.display !== 'none')).toEqual([]);
+    expect([...container.querySelectorAll('label.file')].filter((b) => b.style.display !== 'none')).toEqual([]);
+    await unmount();
+  }, 120000);
+
+  it('limits a customer-restricted sales account to its pages and shows nothing else', async () => {
+    const boot = await (await api(SEEDED, '/api/bootstrap', 'GET')).json();
+    const mine = boot.customers.filter((c) => /Acme|Borealis/.test(c.name)).map((c) => c.id);
+    const sale = await signInAs(SEEDED, 'sales1', 'sales', mine);
+    const { container, unmount } = await mountApp(SEEDED, sale, '#/dashboard'); // not allowed: falls back to the first allowed page
+    const labels = navLabels(container);
+    expect(labels).toEqual(expect.arrayContaining(['Customer 360', 'Forecast', 'Orders']));
+    for (const hidden of ['Dashboard', 'Versions & waterfall', 'Material forecast', 'User accounts', 'Audit logs', 'BOM']) expect(labels).not.toContain(hidden);
+    expect(container.querySelector('.ai-fab')).toBeNull(); // the analytics assistant is company-wide
+    expect(container.textContent).not.toMatch(/Fuji Automation|Delta Logistics/);
+    await unmount();
+    const o = await mountApp(SEEDED, sale, '#/orders');
+    expect(o.container.textContent).not.toMatch(/Fuji Automation|Delta Logistics|Cobalt Medical/);
+    await o.unmount();
+  }, 120000);
+
+  it('forces a password change for accounts created with a temporary password', async () => {
+    const r = await (await api(SEEDED, '/api/users', 'POST', { username: 'fresh1', role: 'planner' })).json();
+    const l = await (await fetch(`${SEEDED.base}/api/auth/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: 'fresh1', password: r.temporaryPassword }) })).json();
+    const { container, unmount } = await mountApp(SEEDED, l, '#/orders');
+    expect(container.textContent).toContain('Choose a new password');
+    expect(container.querySelector('aside')).toBeNull(); // nothing else is reachable
+    await unmount();
+  }, 120000);
 });

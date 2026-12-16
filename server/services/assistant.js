@@ -46,9 +46,10 @@ const SUGGESTIONS = {
   en: ['How do I use this?', 'How is coverage calculated?', 'Give me an overview', 'Which customers are at risk?', 'Which orders are short notice?', 'Which materials will run short?', 'Parts with the biggest gap', 'What is the weighted pipeline?', 'What changed in the latest version?'],
 };
 
-export function answerQuestion(question, data) {
+export function answerQuestion(question, data, lang) {
   const raw = String(question || '').trim().slice(0, 300);
-  const zh = isZh(raw);
+  // the UI language decides the reply language; without it, follow the language of the question
+  const zh = lang ? lang === 'zh-TW' || (lang === 'ja' && isZh(raw)) : isZh(raw);
   const t = (cn, en) => (zh ? cn : en);
   const lowerRaw = raw.toLowerCase();
   const reply = (text, extra = {}) => ({ text, table: null, intent: 'general', suggestions: SUGGESTIONS[zh ? 'zh' : 'en'].slice(0, 4), note: NOTES[extra.intent]?.[zh ? 'zh' : 'en'] || null, ...extra });

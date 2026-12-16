@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { apiFetch, API_BASE_URL } from '../config/api.js';
 import { Notice } from '../components/ui.jsx';
+import ChangePassword from '../components/ChangePassword.jsx';
 
 export default function Settings({ user }) {
   const [msg, setMsg] = useState({ error: '', notice: '' });
@@ -29,6 +30,12 @@ export default function Settings({ user }) {
   };
 
   return (
+    <>
+    <section className="panel">
+      <h2>My account</h2>
+      <p className="hint"><b data-no-i18n>{user?.username}</b> · {user?.role}</p>
+      <ChangePassword />
+    </section>
     <section className="panel">
       <h2>Settings & data</h2>
       <Notice error={msg.error} notice={msg.notice} />
@@ -40,5 +47,6 @@ export default function Settings({ user }) {
       </div>
       {!admin && <p className="hint">Sign in as an administrator to back up or restore.</p>}
     </section>
+    </>
   );
 }

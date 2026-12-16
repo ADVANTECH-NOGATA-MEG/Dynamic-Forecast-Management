@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import App from './App.jsx';
 import { ErrorBoundary } from './ErrorBoundary.jsx';
 import './styles.css';
+import { startDomTranslation } from './i18n/dom.js';
 import { registerServiceWorker } from './service-worker-register.js';
 
 createRoot(document.getElementById('root')).render(
@@ -13,4 +14,5 @@ createRoot(document.getElementById('root')).render(
   </React.StrictMode>
 );
 
+startDomTranslation();
 registerServiceWorker();

@@ -21,10 +21,13 @@ if (!JWT_SECRET) {
 }
 
 export function signToken(user) {
-  return jwt.sign({ sub: user.id, username: user.username, role: user.role }, JWT_SECRET, { expiresIn: '12h' });
+  return jwt.sign({ sub: user.id, username: user.username, role: user.role, tv: user.token_version || 0 }, JWT_SECRET, { expiresIn: '12h' });
 }
 
+export const decodeToken = (token) => jwt.verify(token, JWT_SECRET);
+
 export function verifyToken(req, res, next) {
+  if (req.user) return next(); // already authenticated (and authorized) by the /api guard
   const auth = req.headers.authorization || '';
   const token = auth.startsWith('Bearer ') ? auth.slice(7) : '';
   if (!token) return res.status(401).json({ error: 'Unauthorized' });

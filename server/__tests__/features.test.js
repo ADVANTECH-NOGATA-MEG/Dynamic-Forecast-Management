@@ -396,4 +396,11 @@ describe('data-analysis assistant', () => {
     expect((await ask('which orders are short notice')).note).toMatch(/Earliest ship/);
     expect((await ask('LT-FG 交期多久？')).intent).toBe('leadtime');
   });
+
+  it('replies in the UI language when one is given', async () => {
+    const zh = (await call(`/api/assistant?lang=zh-TW&q=${encodeURIComponent('Give me an overview')}`)).data;
+    expect(zh.text).toMatch(/整體預測/);
+    const en = (await call(`/api/assistant?lang=en&q=${encodeURIComponent('目前整體狀況如何？')}`)).data;
+    expect(en.text).toMatch(/Forecast/);
+  });
 });
