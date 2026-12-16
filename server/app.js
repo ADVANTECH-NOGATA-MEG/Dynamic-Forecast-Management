@@ -7,6 +7,8 @@ import { registerFeatureRoutes } from './features.js';
 import { apiCache, cacheStats } from './cache.js';
 import { guard, requireInScope } from './rbac.js';
 import { registerUserRoutes } from './users.js';
+import { registerIngestRoutes } from './ingest.js';
+import { registerBackupRoutes, RETENTION_YEARS } from './backup.js';
 import { changeNotifier, clientCount, sseHandler } from './events.js';
 import { checkPassword, checkPasswordAsync, hashPassword, needsRehash, rehash, signToken, verifyToken } from './auth.js';
 
@@ -174,6 +176,7 @@ export function createApp() {
     const id = Number(req.params.id);
     const before = db.prepare(CUSTOMER_SELECT).get(id);
     if (!before) throw httpError(404, 'customer not found');
+    if (req.query.override !== 'retention' && db.prepare('SELECT 1 FROM forecast_rows WHERE customer_id=? AND updated_at > ? LIMIT 1').get(id, `${new Date(Date.now() - RETENTION_YEARS * 365 * 86400000).toISOString().slice(0, 10)}`)) throw httpError(409, `Forecast history is kept for at least ${RETENTION_YEARS} years. Deactivate the customer instead, or confirm the permanent deletion.`);
     db.transaction(() => {
       db.prepare('DELETE FROM forecast_rows WHERE customer_id=?').run(id);
       db.prepare('DELETE FROM orders WHERE customer_id=?').run(id);
@@ -258,6 +261,8 @@ export function createApp() {
     res.json({ uptimeSec: Math.round(process.uptime()), rssMb: Math.round(m.rss / 1048576), heapMb: Math.round(m.heapUsed / 1048576), liveClients: clientCount(), cache: { ...cacheStats }, eventLoopLagMs: lag });
   });
   registerUserRoutes(app, { verifyToken, writeAudit });
+  registerIngestRoutes(app, { verifyToken, writeAudit });
+  registerBackupRoutes(app, { verifyToken, writeAudit });
   registerFeatureRoutes(app, writeAudit);
 
   const distDir = path.resolve(process.cwd(), process.env.DIST_DIR || 'dist');

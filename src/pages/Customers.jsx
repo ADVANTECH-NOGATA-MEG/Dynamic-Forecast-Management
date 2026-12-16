@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { apiFetch } from '../config/api.js';
+import { apiFetch, deleteForecastData } from '../config/api.js';
 
 export default function Customers({ user }) {
   const [rows, setRows] = useState(null);
@@ -14,7 +14,7 @@ export default function Customers({ user }) {
   const add = (e) => { e.preventDefault(); run(async () => { await apiFetch('/api/customers', { method: 'POST', body: JSON.stringify(form) }); setForm({ code: '', name: '', region: 'Asia' }); }); };
   const save = () => run(async () => { await apiFetch(`/api/customers/${editing.id}`, { method: 'PUT', body: JSON.stringify(editing) }); setEditing(null); });
   const toggle = (c) => run(() => apiFetch(`/api/customers/${c.id}/status`, { method: 'PUT', body: JSON.stringify({ isDeleted: !c.isDeleted }) }));
-  const remove = (c) => { if (window.confirm(`Permanently delete ${c.name} and its forecast data?`)) run(() => apiFetch(`/api/customers/${c.id}`, { method: 'DELETE' })); };
+  const remove = (c) => { if (window.confirm(`Permanently delete ${c.name} and its forecast data?`)) run(() => deleteForecastData(`/api/customers/${c.id}`)); };
 
   return (
     <section className="panel">

@@ -1,6 +1,8 @@
 import 'dotenv/config';
 import { createApp } from './app.js';
 import { db } from './db.js';
+import { startIngestScheduler } from './ingest.js';
+import { startBackupScheduler } from './backup.js';
 
 process.env.UV_THREADPOOL_SIZE ||= '8'; // scrypt + gzip run on the libuv pool; the default of 4 is tight with many users
 const app = createApp();
@@ -8,6 +10,8 @@ const port = Number(process.env.API_PORT || 8787);
 const host = process.env.HOST || '0.0.0.0';
 const server = app.listen(port, host, () => {
   console.log(`API and web app listening on http://${host}:${port}`);
+  startIngestScheduler({ baseUrl: `http://127.0.0.1:${port}` });
+  startBackupScheduler();
 });
 
 // Connection hygiene for many concurrent browsers (SSE streams stay open on purpose).

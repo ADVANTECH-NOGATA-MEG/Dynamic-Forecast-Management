@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { apiFetch, API_BASE_URL } from '../config/api.js';
 import { Notice } from '../components/ui.jsx';
 import ChangePassword from '../components/ChangePassword.jsx';
@@ -6,6 +6,17 @@ import ChangePassword from '../components/ChangePassword.jsx';
 export default function Settings({ user }) {
   const [msg, setMsg] = useState({ error: '', notice: '' });
   const admin = user?.role === 'admin';
+  const [bk, setBk] = useState(null);
+  const loadBk = useCallback(() => apiFetch('/api/backups').then(setBk).catch(() => setBk(null)), []);
+  useEffect(() => { if (admin) loadBk(); }, [admin, loadBk]);
+  const backupNow = async () => { setMsg({ error: '', notice: '' }); try { const r = await apiFetch('/api/backups', { method: 'POST', body: '{}' }); await loadBk(); setMsg({ error: '', notice: `Backup saved: ${r.name}` }); } catch (e) { setMsg({ error: e.message, notice: '' }); } };
+  const getFile = async (name) => {
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/backups/${encodeURIComponent(name)}`, { headers: { Authorization: `Bearer ${localStorage.getItem('df_token')}` } });
+      if (!res.ok) throw new Error(`Download failed (${res.status})`);
+      const url = URL.createObjectURL(await res.blob()); const a = document.createElement('a'); a.href = url; a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (e) { setMsg({ error: e.message, notice: '' }); }
+  };
 
   const download = async () => {
     setMsg({ error: '', notice: '' });
@@ -47,6 +58,21 @@ export default function Settings({ user }) {
       </div>
       {!admin && <p className="hint">Sign in as an administrator to back up or restore.</p>}
     </section>
+    {admin && bk && (
+      <section className="panel">
+        <h2>Automatic database backup</h2>
+        <p className="hint">{`${bk.auto ? `A full copy of the database (accounts, forecast, orders, versions, audit log) is saved automatically every ${bk.intervalHours} hours.` : 'Automatic backup is switched off on this server.'} Copies are thinned out over time (every one for 14 days, weekly for 12 weeks, then monthly) so forecast history stays recoverable for at least ${bk.retentionYears} years. Forecast versions younger than ${bk.retentionYears} years cannot be deleted without an explicit confirmation.`}</p>
+        <p className="hint">Folder on the server: <code data-no-i18n>{bk.directory}</code></p>
+        <div className="inline"><button onClick={backupNow}>Back up now</button></div>
+        <div className="scroll"><table>
+          <thead><tr><th>File</th><th>Created</th><th>Kind</th><th className="num">Size</th><th /></tr></thead>
+          <tbody>{bk.backups.slice(0, 30).map((b) => (
+            <tr key={b.name}><td data-no-i18n>{b.name}</td><td data-no-i18n>{b.createdAt.slice(0, 16).replace('T', ' ')} UTC</td><td>{{ auto: 'Automatic', manual: 'Manual', 'pre-restore': 'Before restore' }[b.kind] || b.kind}</td>
+              <td className="num" data-no-i18n>{(b.sizeBytes / 1048576).toFixed(1)} MB</td><td className="actions"><button className="ghost" onClick={() => getFile(b.name)}>Download</button></td></tr>))}</tbody>
+        </table>{!bk.backups.length && <p className="hint">No backup yet — the first one is written shortly after the server starts.</p>}{bk.backups.length > 30 && <p className="hint">Showing the 30 most recent of {bk.backups.length} copies.</p>}</div>
+        <p className="hint">To recover from a copy, stop the server and replace the database file with it.</p>
+      </section>
+    )}
     </>
   );
 }

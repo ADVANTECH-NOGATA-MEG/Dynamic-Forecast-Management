@@ -21,12 +21,14 @@ import AssistantWidget from './components/AssistantWidget.jsx';
 import Pipeline from './pages/Pipeline.jsx';
 import VersionAnalysis from './pages/VersionAnalysis.jsx';
 import Users from './pages/Users.jsx';
+import DataSources from './pages/DataSources.jsx';
+import TaskPanel from './components/TaskPanel.jsx';
 import ChangePassword from './components/ChangePassword.jsx';
 import { PAGE_RESOURCE, PermissionContext } from './lib/permissions.js';
 import { ReadOnlyGuard } from './components/ReadOnlyGuard.jsx';
 
-const pages = ['dashboard', 'accounts', 'pipeline', 'forecast', 'orders', 'leadtime', 'offset', 'waterfall', 'analysis', 'mrp', 'boms', 'customers', 'products', 'exceptions', 'logs', 'users', 'settings'];
-const TITLES = { dashboard: 'Dashboard', accounts: 'Customer 360', pipeline: 'Pipeline', leadtime: 'Lead time', forecast: 'Forecast', orders: 'Orders', offset: 'Offset', waterfall: 'Versions & waterfall', analysis: 'Version analysis', mrp: 'Material forecast', boms: 'BOM', customers: 'Customers', products: 'Products', exceptions: 'Exceptions', logs: 'Audit logs', users: 'User accounts', settings: 'Settings' };
+const pages = ['dashboard', 'accounts', 'pipeline', 'forecast', 'orders', 'leadtime', 'offset', 'waterfall', 'analysis', 'mrp', 'boms', 'customers', 'products', 'exceptions', 'logs', 'users', 'datasources', 'settings'];
+const TITLES = { dashboard: 'Dashboard', accounts: 'Customer 360', pipeline: 'Pipeline', leadtime: 'Lead time', forecast: 'Forecast', orders: 'Orders', offset: 'Offset', waterfall: 'Versions & waterfall', analysis: 'Version analysis', mrp: 'Material forecast', boms: 'BOM', customers: 'Customers', products: 'Products', exceptions: 'Exceptions', logs: 'Audit logs', users: 'User accounts', datasources: 'Data sources', settings: 'Settings' };
 
 function getRoute() {
   const hash = window.location.hash.replace(/^#\/?/, '');
@@ -116,10 +118,12 @@ export default function App() {
         {current === 'products' && <Products />}
         {current === 'logs' && <AuditLogs />}
         {current === 'users' && <Users user={user} />}
+        {current === 'datasources' && <DataSources />}
         {current === 'settings' && <Settings user={user} />}
         </ReadOnlyGuard>
         </ErrorBoundary>
       </main>
+      {perms.crm && <ErrorBoundary><TaskPanel /></ErrorBoundary>}
       {perms.analytics && <ErrorBoundary><AssistantWidget /></ErrorBoundary>}
     </div>
     </PermissionContext.Provider>

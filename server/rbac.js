@@ -34,7 +34,7 @@ const RULES = [
   [/^\/(health|auth\/login)$/, null], // public
   [/^\/(auth\/(me|password)|events|roles)(\/|$)/, 'self'], // any signed-in user
   [/^\/users(\/|$)/, 'users'],
-  [/^\/(backup|restore|system)(\/|$)/, 'system'],
+  [/^\/(backup|restore|system|data-sources)(\/|$)/, 'system'],
   [/^\/audit-logs/, 'audit'],
   [/^\/import-exceptions/, 'exceptions'],
   [/^\/customers\/\d+\/360/, 'crm'],

@@ -13,6 +13,14 @@ export async function apiFetch(path, options = {}) {
     localStorage.removeItem('df_token'); localStorage.removeItem('df_user');
     window.dispatchEvent(new Event('df-auth-expired'));
   }
-  if (!response.ok) throw new Error(payload.error || `Request failed (${response.status})`);
+  if (!response.ok) throw Object.assign(new Error(payload.error || `Request failed (${response.status})`), { status: response.status });
   return payload;
+}
+
+// Deleting forecast history younger than the retention period is refused by the server; the user may confirm and force it.
+export async function deleteForecastData(path) {
+  try { return await apiFetch(path, { method: 'DELETE' }); } catch (e) {
+    if (e.status === 409 && /kept for at least/.test(e.message) && window.confirm(`${e.message}\n\nDelete anyway?`)) return apiFetch(`${path}?override=retention`, { method: 'DELETE' });
+    throw e;
+  }
 }

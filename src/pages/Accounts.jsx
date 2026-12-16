@@ -1,4 +1,6 @@
 import React, { useState } from 'react';
+import { rowOpen } from '../lib/rowOpen.js';
+import { ActivityDetail } from '../components/Details.jsx';
 import { Area, Bar, CartesianGrid, ComposedChart, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { apiFetch } from '../config/api.js';
 import { Notice } from '../components/ui.jsx';
@@ -14,6 +16,7 @@ export default function Accounts() {
   const [msg, setMsg] = useState({ error: '', notice: '' });
   const [form, setForm] = useState({ type: 'Task', subject: '', dueDate: '', notes: '' });
   const [tick, setTick] = useState(0);
+  const [selAct, setSelAct] = useState(null);
   const active = customers.filter((c) => !c.isDeleted);
   const sel = id || String(active[0]?.id || '');
   const { data: d, error } = useApi(sel ? `/api/customers/${sel}/360` : null, [sel, tick]);
@@ -70,7 +73,7 @@ export default function Accounts() {
               <ul className="acts">{d.activities.map((a) => {
                 const late = a.status === 'Open' && a.dueDate && a.dueDate < today();
                 return (
-                  <li key={a.id} className={a.status === 'Done' ? 'done' : ''}>
+                  <li key={a.id} className={`clickable ${a.status === 'Done' ? 'done' : ''}`} onClick={rowOpen(() => setSelAct(a))} title="Click for details">
                     <input type="checkbox" checked={a.status === 'Done'} onChange={(e) => act(() => apiFetch(`/api/activities/${a.id}`, { method: 'PUT', body: JSON.stringify({ status: e.target.checked ? 'Done' : 'Open' }) }))} />
                     <div><b>{ICON[a.type]} {a.subject}</b>{a.notes && <div className="hint">{a.notes}</div>}<div className="hint">{a.owner}{a.dueDate && <> · due <span className={late ? 'neg' : ''}>{a.dueDate}{late ? ' (overdue)' : ''}</span></>}</div></div>
                     <button className="ghost" onClick={() => act(() => apiFetch(`/api/activities/${a.id}`, { method: 'DELETE' }))}>✕</button>
@@ -81,6 +84,7 @@ export default function Accounts() {
           </div>
         </>
       )}
+      {selAct && <ActivityDetail act={{ ...selAct, customerName: d?.customer?.name }} onClose={() => setSelAct(null)} onChanged={() => setTick((t) => t + 1)} />}
     </>
   );
 }

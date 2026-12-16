@@ -102,7 +102,7 @@ describe('versions + waterfall', () => {
     expect((await call('/api/waterfall?from=9999&to=live')).status).toBe(404);
   });
   it('deletes a version', async () => {
-    expect((await call(`/api/versions/${v2}`, { method: 'DELETE' })).data.ok).toBe(true);
+    expect((await call(`/api/versions/${v2}?override=retention`, { method: 'DELETE' })).data.ok).toBe(true);
     expect((await call(`/api/versions/${v2}`)).status).toBe(404);
   });
 });
@@ -128,7 +128,7 @@ describe('BOM + MRP', () => {
     expect(total.total).toBeGreaterThanOrEqual(chip.total);
   });
   it('deleting a customer also removes its orders', async () => {
-    await call(`/api/customers/${c1}`, { method: 'DELETE' });
+    await call(`/api/customers/${c1}?override=retention`, { method: 'DELETE' });
     expect((await call('/api/orders')).data.some((o) => o.customerId === c1)).toBe(false);
   });
   it('clears import exceptions', async () => {

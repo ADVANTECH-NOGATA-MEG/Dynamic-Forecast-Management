@@ -2,6 +2,8 @@ import React, { useState } from 'react';
 import { apiFetch } from '../config/api.js';
 import CsvImport from '../components/CsvImport.jsx';
 import { Notice } from '../components/ui.jsx';
+import { rowOpen } from '../lib/rowOpen.js';
+import { OrderDetail } from '../components/Details.jsx';
 import { fmt, qs, useApi, useLookups } from '../lib/hooks.js';
 import { ORDER_ALIASES, downloadCsv } from '../lib/csv.js';
 
@@ -13,6 +15,7 @@ export default function Orders() {
   const [tick, setTick] = useState(0);
   const [msg, setMsg] = useState({ error: '', notice: '' });
   const [q, setQ] = useState('');
+  const [sel, setSel] = useState(null);
   const { data, error } = useApi(`/api/orders${qs({ ...f, q: q.trim(), limit: 500 })}`, [tick]);
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
   const act = async (fn) => { setMsg({ error: '', notice: '' }); try { await fn(); setTick((t) => t + 1); } catch (e) { setMsg({ error: e.message, notice: '' }); } };
@@ -33,13 +36,14 @@ export default function Orders() {
       <div className="scroll"><table>
         <thead><tr><th>Order</th><th>Customer</th><th>Part</th><th>Month</th><th className="num">Qty</th><th>Order date</th><th>Requested date</th><th>Status</th><th /></tr></thead>
         <tbody>{rows.slice(0, 500).map((o) => (
-          <tr key={o.id} className={o.status === 'Cancelled' ? 'muted' : ''}>
+          <tr key={o.id} className={`clickable ${o.status === 'Cancelled' ? 'muted' : ''}`} onClick={rowOpen(() => setSel(o))} title="Click for details">
             <td>{o.orderNo}</td><td>{customerName(o.customerId)}</td><td>{o.partNo}</td><td>{o.monthKey}</td><td className="num">{fmt(o.qty)}</td>
             {['orderDate', 'requestedDate'].map((k) => <td key={`${k}-${o[k] ?? ''}`}><input type="date" defaultValue={o[k] || ''} onBlur={(e) => e.target.value !== (o[k] || '') && act(() => apiFetch(`/api/orders/${o.id}/dates`, { method: 'PUT', body: JSON.stringify({ orderDate: k === 'orderDate' ? e.target.value : o.orderDate, requestedDate: k === 'requestedDate' ? e.target.value : o.requestedDate }) }))} /></td>)}
             <td><select value={o.status} onChange={(e) => act(() => apiFetch(`/api/orders/${o.id}/status`, { method: 'PUT', body: JSON.stringify({ status: e.target.value }) }))}>{STATUS.map((s) => <option key={s}>{s}</option>)}</select></td>
             <td className="actions"><button className="danger" onClick={() => window.confirm(`Delete order ${o.orderNo}?`) && act(() => apiFetch(`/api/orders/${o.id}`, { method: 'DELETE' }))}>Delete</button></td>
           </tr>))}</tbody>
       </table>{!rows.length && <p className="hint">No orders. Import a CSV to get started.</p>}{rows.length >= 500 && <p className="hint">Showing the first 500 matches — narrow the search or date range.</p>}</div>
+      {sel && <OrderDetail order={sel} customerName={customerName(sel.customerId)} onClose={() => setSel(null)} onChanged={() => setTick((t) => t + 1)} />}
     </section>
   );
 }

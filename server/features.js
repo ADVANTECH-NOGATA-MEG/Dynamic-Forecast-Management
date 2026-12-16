@@ -4,6 +4,7 @@ import { computeOffset, summarizeOffset } from './services/offset.js';
 import { compareSnapshots, toWaterfallBars } from './services/waterfall.js';
 import { computeInsights, offsetByPart } from './services/insights.js';
 import { STAGES, stageInfo, summarizePipeline, weighted } from './services/pipeline.js';
+import { underRetention, RETENTION_YEARS, backupNow } from './backup.js';
 import { requireInScope, scopeRows } from './rbac.js';
 import { answerQuestion } from './services/assistant.js';
 import { analyzeVersions } from './services/versionAnalysis.js';
@@ -201,6 +202,8 @@ export function registerFeatureRoutes(app, writeAudit) {
 
   app.delete('/api/versions/:id', verifyToken, (req, res) => {
     const id = int(req.params.id);
+    const ver = db.prepare('SELECT created_at FROM forecast_versions WHERE id=?').get(id);
+    if (ver && underRetention(ver.created_at) && req.query.override !== 'retention') throw httpError(409, `Forecast versions are kept for at least ${RETENTION_YEARS} years (this one is newer). Confirm to delete it anyway.`);
     clearFrozen();
     const info = db.prepare('DELETE FROM forecast_versions WHERE id=?').run(id);
     if (!info.changes) throw httpError(404, 'version not found');
@@ -605,6 +608,7 @@ export function registerFeatureRoutes(app, writeAudit) {
     const b = req.body;
     if (b?.app !== 'dynamic-forecast-management' || b.version !== 1 || typeof b.tables !== 'object') throw httpError(400, 'Not a valid backup file');
     for (const t of BACKUP_TABLES) if (!Array.isArray(b.tables[t]) && !OPTIONAL_TABLES.has(t)) throw httpError(400, `Backup is missing table "${t}"`);
+    backupNow('pre-restore'); // safety copy of what is about to be replaced
     const counts = {};
     db.transaction(() => {
       // children first, then parents; foreign keys stay enforced

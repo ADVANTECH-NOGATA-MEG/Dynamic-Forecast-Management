@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Bar, BarChart, CartesianGrid, Cell, LabelList, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { useBaseline } from '../lib/baseline.js';
-import { apiFetch } from '../config/api.js';
+import { apiFetch, deleteForecastData } from '../config/api.js';
 import { Notice } from '../components/ui.jsx';
 import { fmt, qs, useApi, useLookups } from '../lib/hooks.js';
 import { downloadCsv } from '../lib/csv.js';
@@ -24,7 +24,7 @@ export default function Waterfall() {
 
   const run = async (fn, ok) => { setMsg({ error: '', notice: '' }); try { await fn(); setMsg({ error: '', notice: ok }); setTick((t) => t + 1); } catch (e) { setMsg({ error: e.message, notice: '' }); } };
   const snapshot = (e) => { e.preventDefault(); run(async () => { await apiFetch('/api/versions', { method: 'POST', body: JSON.stringify(save) }); setSave({ name: '', note: '' }); }, 'Version saved'); };
-  const remove = (v) => window.confirm(`Delete version "${v.name}"?`) && run(() => apiFetch(`/api/versions/${v.id}`, { method: 'DELETE' }), 'Version deleted');
+  const remove = (v) => window.confirm(`Delete version "${v.name}"?`) && run(() => deleteForecastData(`/api/versions/${v.id}`), 'Version deleted');
 
   const d = ready && wf.data?.bars ? wf.data : null;
   const refs = ready ? [...new Set([f.from, f.to])].join(',') : '';

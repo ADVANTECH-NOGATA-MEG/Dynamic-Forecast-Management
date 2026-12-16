@@ -2,6 +2,8 @@ import React, { useState } from 'react';
 import { Bar, CartesianGrid, ComposedChart, Legend, Line, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { apiFetch } from '../config/api.js';
 import { Notice } from '../components/ui.jsx';
+import { rowOpen } from '../lib/rowOpen.js';
+import { OpportunityDetail } from '../components/Details.jsx';
 import { fmt, pct, useApi, useLookups } from '../lib/hooks.js';
 
 const CAT_COLOR = { Closed: '#16a34a', Commit: '#315ee7', 'Best Case': '#14b8a6', Pipeline: '#a5b4fc' };
@@ -14,6 +16,7 @@ export default function Pipeline() {
   const opps = useApi('/api/opportunities', [tick]);
   const [msg, setMsg] = useState({ error: '', notice: '' });
   const [view, setView] = useState('board');
+  const [sel, setSel] = useState(null);
   const blank = { customerId: '', name: '', partNo: '', monthKey: ymNow(), qty: '', stage: 'Prospecting' };
   const [form, setForm] = useState(blank);
   const act = async (fn, ok) => { setMsg({ error: '', notice: '' }); try { await fn(); setTick((t) => t + 1); if (ok) setMsg({ error: '', notice: ok }); } catch (e) { setMsg({ error: e.message, notice: '' }); } };
@@ -27,7 +30,7 @@ export default function Pipeline() {
   const live = list.filter((o) => !o.convertedAt || o.stage !== 'Closed Won'); // converted wins already sit in the forecast
 
   const Card = ({ o }) => (
-    <div className={`opp cat-${o.category?.replace(' ', '')}`}>
+    <div className={`opp clickable cat-${o.category?.replace(' ', '')}`} onClick={rowOpen(() => setSel(o))} title="Click for details">
       <b>{o.name}</b><div className="hint">{o.customerName}{o.partNo ? ` · ${o.partNo}` : ''}</div>
       <div className="opp-row"><span>{fmt(o.qty)} pcs · {o.monthKey}</span><span title="probability × quantity"><b>{fmt(o.weightedQty)}</b> weighted</span></div>
       <div className="opp-row">
@@ -83,10 +86,11 @@ export default function Pipeline() {
           })}</div>
         ) : (
           <div className="scroll"><table><thead><tr><th>Name</th><th>Customer</th><th>Part</th><th>Month</th><th className="num">Qty</th><th>Stage</th><th className="num">Prob.</th><th className="num">Weighted</th><th>Category</th></tr></thead>
-            <tbody>{live.map((o) => <tr key={o.id}><td>{o.name}</td><td>{o.customerName}</td><td>{o.partNo || '—'}</td><td>{o.monthKey}</td><td className="num">{fmt(o.qty)}</td><td>{o.stage}</td><td className="num">{o.probability}%</td><td className="num">{fmt(o.weightedQty)}</td><td>{o.category}</td></tr>)}</tbody></table></div>
+            <tbody>{live.map((o) => <tr key={o.id} className="clickable" onClick={rowOpen(() => setSel(o))} title="Click for details"><td>{o.name}</td><td>{o.customerName}</td><td>{o.partNo || '—'}</td><td>{o.monthKey}</td><td className="num">{fmt(o.qty)}</td><td>{o.stage}</td><td className="num">{o.probability}%</td><td className="num">{fmt(o.weightedQty)}</td><td>{o.category}</td></tr>)}</tbody></table></div>
         )}
         {!live.length && <p className="hint">No opportunities yet. Add one above.</p>}
       </section>
+      {sel && <OpportunityDetail opp={sel} stages={stages} onClose={() => setSel(null)} onChanged={() => setTick((t) => t + 1)} />}
     </>
   );
 }

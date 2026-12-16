@@ -107,7 +107,7 @@ describe('customers / products / forecast lifecycle', () => {
   });
 
   it('hard-deletes a customer with its forecast rows and audits everything', async () => {
-    expect((await call(`/api/customers/${cid}`, { method: 'DELETE' })).data.ok).toBe(true);
+    expect((await call(`/api/customers/${cid}?override=retention`, { method: 'DELETE' })).data.ok).toBe(true);
     const boot = await call('/api/bootstrap');
     expect(boot.data.customers.some((c) => c.id === cid)).toBe(false);
     expect(boot.data.forecastRows.some((x) => x.customerId === cid)).toBe(false);

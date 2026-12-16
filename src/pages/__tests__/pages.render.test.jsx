@@ -69,7 +69,7 @@ async function loadPages(s) {
   vi.stubEnv('VITE_API_BASE_URL', s.base);
   try { const v = await (await fetch(`${s.base}/api/versions`, { headers: { Authorization: `Bearer ${s.token}` } })).json(); if (v[0]) localStorage.setItem('df_baseline', String(v[0].id)); } catch { /* offline case */ }
   localStorage.setItem('df_token', s.token); localStorage.setItem('df_user', JSON.stringify(s.user));
-  const names = ['Dashboard', 'Accounts', 'Pipeline', 'Forecast', 'Orders', 'LeadTime', 'Offset', 'Waterfall', 'VersionAnalysis', 'Mrp', 'Boms', 'Customers', 'Products', 'Exceptions', 'AuditLogs', 'Users', 'Settings'];
+  const names = ['Dashboard', 'Accounts', 'Pipeline', 'Forecast', 'Orders', 'LeadTime', 'Offset', 'Waterfall', 'VersionAnalysis', 'Mrp', 'Boms', 'Customers', 'Products', 'Exceptions', 'AuditLogs', 'Users', 'DataSources', 'Settings'];
   const pages = {};
   for (const n of names) pages[n] = (await import(`../${n}.jsx`)).default;
   const { ErrorBoundary } = await import('../../ErrorBoundary.jsx');
@@ -221,5 +221,27 @@ describe('the app respects roles', () => {
     expect(container.textContent).toContain('Choose a new password');
     expect(container.querySelector('aside')).toBeNull(); // nothing else is reachable
     await unmount();
+  }, 120000);
+
+  it('opens details when a row or the task list is clicked, and lets a viewer look but not touch', async () => {
+    const admin = await (await fetch(`${SEEDED.base}/api/auth/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: 'admin', password: 'render-pw' }) })).json();
+    const a = await mountApp(SEEDED, admin, '#/orders');
+    await act(async () => { a.container.querySelector('tbody tr td').dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    expect(document.querySelector('.drawer')).not.toBeNull();
+    expect(document.querySelector('.drawer').textContent).toMatch(/Save changes/);
+    await act(async () => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); });
+    expect(document.querySelector('.drawer')).toBeNull();
+    await act(async () => { a.container.querySelector('.task-fab').click(); });
+    await settle(a.container);
+    expect(document.querySelector('.task-win')).not.toBeNull();
+    await a.unmount();
+    const v = await signInAs(SEEDED, 'viewer2', 'viewer');
+    const b = await mountApp(SEEDED, v, '#/orders');
+    await act(async () => { b.container.querySelector('tbody tr td').dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    const d = document.querySelector('.drawer');
+    expect(d).not.toBeNull();
+    expect(d.textContent).not.toMatch(/Save changes|Delete/);
+    expect([...d.querySelectorAll('input, select')].every((x) => x.disabled)).toBe(true);
+    await b.unmount();
   }, 120000);
 });
