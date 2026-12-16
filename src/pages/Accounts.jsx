@@ -32,6 +32,7 @@ export default function Accounts() {
           <select value={sel} onChange={(e) => pick(e.target.value)}>{active.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select>
           {d && <span className="hint">{d.customer.code} · {d.customer.region}</span>}
         </div>
+        {d && Object.keys(d.customer.meta || {}).length > 0 && <dl className="kv meta-grid">{Object.entries(d.customer.meta).map(([k, v]) => <React.Fragment key={k}><dt>{k}</dt><dd data-no-i18n>{String(v)}</dd></React.Fragment>)}</dl>}
       </section>
       <Notice error={msg.error || error} notice={msg.notice} />
       {!d ? <section className="panel">{sel ? 'Loading…' : 'No customers yet.'}</section> : (

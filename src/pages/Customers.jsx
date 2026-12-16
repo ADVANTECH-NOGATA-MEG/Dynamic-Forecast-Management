@@ -1,11 +1,14 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { apiFetch, deleteForecastData } from '../config/api.js';
+import { rowOpen } from '../lib/rowOpen.js';
+import { CustomerDetail } from '../components/Details.jsx';
 
 export default function Customers({ user }) {
   const [rows, setRows] = useState(null);
   const [form, setForm] = useState({ code: '', name: '', region: 'Asia' });
   const [editing, setEditing] = useState(null);
   const [error, setError] = useState('');
+  const [sel, setSel] = useState(null);
 
   const load = useCallback(() => apiFetch('/api/bootstrap').then((d) => setRows(d.customers)).catch((e) => setError(e.message)), []);
   useEffect(() => { load(); }, [load]);
@@ -39,7 +42,7 @@ export default function Customers({ user }) {
                 <td className="actions"><button onClick={save}>Save</button><button className="ghost" onClick={() => setEditing(null)}>Cancel</button></td>
               </tr>
             ) : (
-              <tr key={c.id} className={c.isDeleted ? 'muted' : ''}>
+              <tr key={c.id} className={`clickable ${c.isDeleted ? 'muted' : ''}`} onClick={rowOpen(() => setSel(c.id))} title="Click for details">
                 <td>{c.code || '-'}</td><td>{c.name}</td><td>{c.region}</td><td>{c.isDeleted ? 'Inactive' : 'Active'}</td>
                 <td className="actions">
                   <button className="ghost" onClick={() => setEditing({ ...c })}>Edit</button>
@@ -51,6 +54,7 @@ export default function Customers({ user }) {
           </tbody>
         </table>
       )}
+      {sel && <CustomerDetail id={sel} onClose={() => setSel(null)} onChanged={load} />}
     </section>
   );
 }

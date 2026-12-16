@@ -518,6 +518,7 @@ export default {
     "Before restore": "復元前",
     "No backup yet — the first one is written shortly after the server starts.": "まだバックアップはありません。最初のものはサーバー起動後まもなく作成されます。",
     "To recover from a copy, stop the server and replace the database file with it.": "バックアップから復旧するには、サーバーを停止してデータベースファイルを置き換えてください。",
+    "Source details": "取込元の詳細",
     "· due": "· 期限",
     "pcs ·": "個 ·",
     "↶ Undo (": "↶ 元に戻す (",

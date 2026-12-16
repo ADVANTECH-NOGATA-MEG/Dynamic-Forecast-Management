@@ -173,6 +173,9 @@ export function initDb() {
   const orderCols = db.prepare('PRAGMA table_info(orders)').all().map((c) => c.name);
   if (!orderCols.includes('order_date')) db.exec('ALTER TABLE orders ADD COLUMN order_date TEXT');
   if (!orderCols.includes('requested_date')) db.exec('ALTER TABLE orders ADD COLUMN requested_date TEXT');
+  const custCols = db.prepare('PRAGMA table_info(customers)').all().map((c) => c.name);
+  if (!custCols.includes('meta')) db.exec('ALTER TABLE customers ADD COLUMN meta TEXT'); // extra source fields (JSON): sales entity, sales person, end customers, ...
+  if (!orderCols.includes('meta')) db.exec('ALTER TABLE orders ADD COLUMN meta TEXT'); // extra source fields (JSON): end customer, sales, amounts, ...
 
   const userCols = db.prepare('PRAGMA table_info(users)').all().map((c) => c.name);
   for (const [col, ddl] of [['display_name', 'TEXT'], ['email', 'TEXT'], ['active', 'INTEGER NOT NULL DEFAULT 1'], ['token_version', 'INTEGER NOT NULL DEFAULT 0'], ['must_change_password', 'INTEGER NOT NULL DEFAULT 0'], ['last_login_at', 'TEXT']]) {

@@ -518,6 +518,7 @@ export default {
     "Before restore": "還原前",
     "No backup yet — the first one is written shortly after the server starts.": "尚無備份 — 第一份會在伺服器啟動後不久寫入。",
     "To recover from a copy, stop the server and replace the database file with it.": "要從備份復原時，請先停止伺服器，再用該備份取代資料庫檔案。",
+    "Source details": "來源資料明細",
     "· due": "· 到期",
     "pcs ·": "個 ·",
     "↶ Undo (": "↶ 復原 (",

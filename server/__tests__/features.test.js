@@ -403,4 +403,24 @@ describe('data-analysis assistant', () => {
     const en = (await call(`/api/assistant?lang=en&q=${encodeURIComponent('目前整體狀況如何？')}`)).data;
     expect(en.text).toMatch(/Forecast/);
   });
+
+  it('keeps extra source columns with an order and returns them on the order detail', async () => {
+    const cust = (await call('/api/customers', { method: 'POST', body: { code: 'MT', name: 'Meta Co' } })).data;
+    await call('/api/products', { method: 'POST', body: { partNo: 'MT-1' } });
+    const r = await call('/api/orders/import', { method: 'POST', body: { rows: [{ orderNo: 'M1', customerCode: 'MT', partNo: 'MT-1', qty: 3, monthKey: '2027-01', meta: { 'End customer': 'X Corp', 'Amount JPY': 1234, empty: '', nested: { a: 1 } } }] } });
+    expect(r.data.imported).toBe(1);
+    const list = (await call('/api/orders?customerId=' + cust.id)).data;
+    const d = (await call('/api/orders/' + list[0].id)).data;
+    expect(d.meta).toEqual({ 'End customer': 'X Corp', 'Amount JPY': 1234 });
+    expect((await call('/api/orders/999999')).status).toBe(404);
+  });
+
+  it('stores customer attributes and shows them on the customer detail and Customer 360', async () => {
+    const c = (await call('/api/customers', { method: 'POST', body: { code: 'CM', name: 'Attr Co', meta: { 'Sales person': 'A. Sales', 'End customers': 'X, Y', bad: { n: 1 } } } })).data;
+    expect((await call(`/api/customers/${c.id}`)).data.meta).toEqual({ 'Sales person': 'A. Sales', 'End customers': 'X, Y' });
+    expect((await call(`/api/customers/${c.id}/360`)).data.customer.meta['Sales person']).toBe('A. Sales');
+    await call(`/api/customers/${c.id}`, { method: 'PUT', body: { name: 'Attr Co 2' } }); // editing basics keeps the details
+    expect((await call(`/api/customers/${c.id}`)).data).toMatchObject({ name: 'Attr Co 2', meta: { 'Sales person': 'A. Sales' } });
+    expect((await call('/api/customers/999999')).status).toBe(404);
+  });
 });

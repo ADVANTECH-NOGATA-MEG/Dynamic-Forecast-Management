@@ -8,6 +8,7 @@ import { apiCache, cacheStats } from './cache.js';
 import { guard, requireInScope } from './rbac.js';
 import { registerUserRoutes } from './users.js';
 import { registerIngestRoutes } from './ingest.js';
+import { cleanMeta, parseMeta } from './meta.js';
 import { registerBackupRoutes, RETENTION_YEARS } from './backup.js';
 import { changeNotifier, clientCount, sseHandler } from './events.js';
 import { checkPassword, checkPasswordAsync, hashPassword, needsRehash, rehash, signToken, verifyToken } from './auth.js';
@@ -134,10 +135,18 @@ export function createApp() {
     const region = String(req.body?.region || 'Asia').trim();
     if (!name) throw httpError(400, 'name required');
     if (code && db.prepare('SELECT 1 FROM customers WHERE code=?').get(code)) throw httpError(409, 'customer code already exists');
-    const info = db.prepare('INSERT INTO customers (code, name, region, is_deleted) VALUES (?, ?, ?, 0)').run(code || null, name, region);
+    const info = db.prepare('INSERT INTO customers (code, name, region, is_deleted, meta) VALUES (?, ?, ?, 0, ?)').run(code || null, name, region, cleanMeta(req.body?.meta));
     const row = db.prepare(CUSTOMER_SELECT).get(info.lastInsertRowid);
     writeAudit(req.user.username, 'create', 'customers', String(row.id), null, row);
     res.json(row);
+  });
+
+  app.get('/api/customers/:id', verifyToken, (req, res, next) => {
+    if (!/^\d+$/.test(req.params.id)) return next();
+    requireInScope(req, Number(req.params.id));
+    const c = db.prepare('SELECT id, code, name, region, is_deleted as isDeleted, meta FROM customers WHERE id=?').get(Number(req.params.id));
+    if (!c) throw httpError(404, 'customer not found');
+    return res.json({ ...c, meta: parseMeta(c.meta) });
   });
 
   // Must be registered before '/api/customers/:id'.
@@ -155,6 +164,7 @@ export function createApp() {
     const name = String(req.body?.name || before.name || '').trim();
     const region = String(req.body?.region || before.region || 'Asia').trim();
     if (code && db.prepare('SELECT 1 FROM customers WHERE code=? AND id<>?').get(code, id)) throw httpError(409, 'customer code already exists');
+    if (req.body?.meta !== undefined) db.prepare('UPDATE customers SET meta=? WHERE id=?').run(cleanMeta(req.body.meta), id);
     db.prepare("UPDATE customers SET code=?, name=?, region=?, updated_at=datetime('now') WHERE id=?").run(code || null, name, region, id);
     const after = db.prepare(CUSTOMER_SELECT).get(id);
     writeAudit(req.user.username, 'update', 'customers', String(id), before, after);

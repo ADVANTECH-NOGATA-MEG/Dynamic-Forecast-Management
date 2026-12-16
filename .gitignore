@@ -30,3 +30,6 @@ data/*.db
 data/*.db-shm
 data/*.db-wal
 data/.jwt-secret
+
+# automatic and manual database copies (contain account hashes)
+data/backups/

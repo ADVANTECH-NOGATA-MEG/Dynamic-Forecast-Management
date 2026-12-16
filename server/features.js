@@ -6,6 +6,7 @@ import { computeInsights, offsetByPart } from './services/insights.js';
 import { STAGES, stageInfo, summarizePipeline, weighted } from './services/pipeline.js';
 import { underRetention, RETENTION_YEARS, backupNow } from './backup.js';
 import { requireInScope, scopeRows } from './rbac.js';
+import { cleanMeta, parseMeta } from './meta.js';
 import { answerQuestion } from './services/assistant.js';
 import { analyzeVersions } from './services/versionAnalysis.js';
 import { memo } from './cache.js';
@@ -49,9 +50,9 @@ export function registerFeatureRoutes(app, writeAudit) {
   setImmediate(() => { try { forecastRows(); orderRows(); offsetFor({}); } catch (e) { console.warn('[warm-up] skipped:', e.message); } });
 
   const exc = db.prepare('INSERT INTO import_exceptions (source,row_ref,customer_code,part_no,error) VALUES (?,?,?,?,?)');
-  const upsertOrder = db.prepare(`INSERT INTO orders (order_no, customer_id, part_no, month_key, qty, status, order_date, requested_date) VALUES (?,?,?,?,?,?,?,?)
+  const upsertOrder = db.prepare(`INSERT INTO orders (order_no, customer_id, part_no, month_key, qty, status, order_date, requested_date, meta) VALUES (?,?,?,?,?,?,?,?,?)
     ON CONFLICT(order_no, part_no) DO UPDATE SET customer_id=excluded.customer_id, month_key=excluded.month_key, qty=excluded.qty, status=excluded.status,
-      order_date=COALESCE(excluded.order_date, orders.order_date), requested_date=COALESCE(excluded.requested_date, orders.requested_date), updated_at=datetime('now')`);
+      order_date=COALESCE(excluded.order_date, orders.order_date), requested_date=COALESCE(excluded.requested_date, orders.requested_date), meta=COALESCE(excluded.meta, orders.meta), updated_at=datetime('now')`);
 
   // ---- Orders -------------------------------------------------------------
   app.get('/api/orders', verifyToken, (req, res) => {
@@ -67,6 +68,13 @@ export function registerFeatureRoutes(app, writeAudit) {
     const limit = Number(req.query.limit); // optional cap keeps responses small for big databases
     res.set('X-Total-Count', String(rows.length));
     res.json(limit > 0 ? rows.slice(0, Math.min(limit, 10000)) : rows);
+  });
+
+  app.get('/api/orders/:id', verifyToken, (req, res) => {
+    const o = db.prepare('SELECT id, order_no as orderNo, customer_id as customerId, part_no as partNo, month_key as monthKey, qty, status, order_date as orderDate, requested_date as requestedDate, meta, updated_at as updatedAt FROM orders WHERE id=?').get(int(req.params.id));
+    if (!o) throw httpError(404, 'order not found');
+    requireInScope(req, o.customerId);
+    res.json({ ...o, meta: parseMeta(o.meta) });
   });
 
   app.post('/api/orders/import', verifyToken, (req, res) => {
@@ -96,7 +104,7 @@ export function registerFeatureRoutes(app, writeAudit) {
         else if (!validQty(qty)) error = 'Invalid qty';
         else if ((orderDate && !isDate(orderDate)) || (requestedDate && !isDate(requestedDate))) error = 'Invalid date (expected YYYY-MM-DD)';
         if (error) { exc.run('order-import', r?.rowRef || orderNo || null, r?.customerCode || null, partNo || null, error); rejected += 1; continue; }
-        upsertOrder.run(orderNo, customerId, partNo, monthKey, Math.round(qty), status, orderDate, requestedDate);
+        upsertOrder.run(orderNo, customerId, partNo, monthKey, Math.round(qty), status, orderDate, requestedDate, cleanMeta(r?.meta));
         imported += 1;
       }
     })();
@@ -437,8 +445,9 @@ export function registerFeatureRoutes(app, writeAudit) {
 
   const customer360 = (id, req) => {
     if (req) requireInScope(req, id);
-    const customer = db.prepare('SELECT id, code, name, region, is_deleted as isDeleted FROM customers WHERE id=?').get(id);
+    const customer = db.prepare('SELECT id, code, name, region, is_deleted as isDeleted, meta FROM customers WHERE id=?').get(id);
     if (!customer) throw httpError(404, 'customer not found');
+    customer.meta = parseMeta(customer.meta);
     const od = orderRows().filter((r) => r.customerId === id);
     const off = offsetFor({ customerId: id });
     const forecast = off.reduce((s, r) => s + r.forecast, 0); const orders = off.reduce((s, r) => s + r.orders, 0);
