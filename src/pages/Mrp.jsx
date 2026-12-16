@@ -5,7 +5,7 @@ import { fmt, qs, useApi } from '../lib/hooks.js';
 import { downloadCsv } from '../lib/csv.js';
 
 export default function Mrp() {
-  const [f, setF] = useState({ from: '', to: '', basis: 'remaining' });
+  const [f, setF] = useState({ from: '', to: '', basis: '' });
   const [tick, setTick] = useState(0);
   const [err, setErr] = useState('');
   const { data, error, loading } = useApi(`/api/mrp${qs(f)}`, [tick]);
@@ -24,6 +24,7 @@ export default function Mrp() {
       <Notice error={err || error} />
       <div className="inline">
         <select value={f.basis} onChange={set('basis')}>
+          <option value="">Automatic (forecast not yet ordered; orders only when there is no forecast)</option>
           <option value="remaining">Demand = remaining forecast (not yet ordered)</option>
           <option value="forecast">Demand = full forecast</option>
           <option value="total">Demand = remaining forecast + orders</option>

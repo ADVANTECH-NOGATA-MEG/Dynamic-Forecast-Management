@@ -47,7 +47,7 @@ const RULES = [
   [/^\/(versions|waterfall|compare)(\/|$)/, 'versions'],
   [/^\/offset\/by-part/, 'analytics'],
   [/^\/offset(\/|$)/, 'offset'],
-  [/^\/(insights|mrp|assistant|pipeline|dashboard)(\/|$)/, 'analytics'],
+  [/^\/(insights|mrp|assistant|pipeline|dashboard|analytics)(\/|$)/, 'analytics'],
   [/^\/(activities|opportunities)(\/|$)/, 'crm'],
   [/^\/(bootstrap|process-map|overview)$/, 'core'],
 ];

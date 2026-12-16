@@ -2,7 +2,7 @@ import { createContext, useContext } from 'react';
 
 // Which resource (see server/rbac.js) a page needs before it is shown. Settings is open to everyone.
 export const PAGE_RESOURCE = {
-  dashboard: 'analytics', accounts: 'crm', pipeline: 'analytics', forecast: 'forecast', orders: 'orders', leadtime: 'supply', offset: 'offset',
+  dashboard: 'analytics', analytics: 'analytics', accounts: 'crm', pipeline: 'analytics', forecast: 'forecast', orders: 'orders', leadtime: 'supply', offset: 'offset',
   waterfall: 'versions', analysis: 'versions', mrp: 'analytics', boms: 'boms', customers: 'customers', products: 'products',
   exceptions: 'exceptions', logs: 'audit', users: 'users', datasources: 'system', settings: null,
 };

@@ -35,6 +35,7 @@ function build(page, o) {
     case 'mrp': return { empty: !o.forecast.rows || !c.boms?.n, kpis: [['Forecast rows', fmt(o.forecast.rows)], ['BOM lines', fmt(c.boms?.n)], ['Stock records', fmt(c.inventory)]] };
     case 'waterfall': return { empty: !c.versions?.n, kpis: [['Saved versions', fmt(c.versions?.n)], ['Forecast rows', fmt(o.forecast.rows)]] };
     case 'analysis': return { empty: (c.versions?.n || 0) < 2, kpis: [['Saved versions', fmt(c.versions?.n)]] };
+    case 'analytics': return { empty: !o.orders.lines, kpis: [['Order lines', fmt(o.orders.lines)], ['Forecast rows', fmt(o.forecast.rows)], ['Customers', fmt(o.orders.customers)]] };
     case 'exceptions': return { empty: false, kpis: [['Open exceptions', fmt(c.exceptions)]] };
     case 'datasources': return { empty: false, kpis: [['Sources', fmt(c.sources?.n)], ['Switched on', fmt(c.sources?.enabled)]] };
     default: return null;

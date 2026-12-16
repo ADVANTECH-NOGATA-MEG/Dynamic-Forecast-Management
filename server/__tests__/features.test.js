@@ -471,4 +471,23 @@ describe('data-analysis assistant', () => {
     expect(((await call('/api/lead-times')).data.find((x) => x.partNo === 'LB-2')).ltDays).toBe(30);
     expect((await call('/api/lead-times/bulk', { method: 'PUT', body: { ltDays: -1 } })).status).toBe(400);
   });
+
+  it('analyses orders (Pareto, notice, price spread, findings) and forecast coverage', async () => {
+    await call('/api/customers', { method: 'POST', body: { code: 'AN1', name: 'An One' } });
+    await call('/api/customers', { method: 'POST', body: { code: 'AN2', name: 'An Two' } });
+    for (const p of ['AN-A', 'AN-B']) await call('/api/products', { method: 'POST', body: { partNo: p } });
+    const o = (orderNo, c, partNo, qty, jpy, orderDate, requestedDate, status) => ({ orderNo, customerCode: c, partNo, qty, monthKey: '2031-05', orderDate, requestedDate, amountJpy: jpy, status, prodLine: 'ZZ' });
+    await call('/api/orders/import', { method: 'POST', body: { rows: [
+      o('AN1', 'AN1', 'AN-A', 100, 10000, '2031-01-01', '2031-05-10', 'Confirmed'), o('AN2', 'AN2', 'AN-A', 100, 12000, '2031-04-20', '2031-05-10', 'Pending'),
+      o('AN3', 'AN1', 'AN-B', 10, 100, '2031-01-01', '2031-05-20', 'Confirmed')] } });
+    const a = (await call('/api/analytics/orders')).data;
+    expect(a.empty).toBe(false); expect(a.months.find((m) => m.month === '2031-05')).toMatchObject({ lines: 3, qty: 210, pendingQty: 100 });
+    expect(a.priceSpread.find((p) => p.partNo === 'AN-A')).toMatchObject({ minPrice: 100, maxPrice: 120, spreadPct: 18.2 });
+    expect(a.customers.rows[0].abc).toBe('A'); expect(a.noticeBuckets.reduce((s, b) => s + b.lines, 0)).toBeLessThanOrEqual(a.kpis.lines); // lines without dates are not counted
+    expect(a.findings.some((f) => f.id === 'pending')).toBe(true);
+    const cust = (await call('/api/bootstrap')).data.customers.find((c) => c.code === 'AN1');
+    await call('/api/forecast/import', { method: 'POST', body: { rows: [{ customerId: cust.id, partNo: 'AN-A', monthKey: '2031-05', qty: 150 }] } });
+    const f = (await call('/api/analytics/forecast')).data;
+    expect(f.hasForecast).toBe(true); expect(f.months.find((m) => m.month === '2031-05')).toMatchObject({ forecast: 150, covered: 100 });
+  });
 });

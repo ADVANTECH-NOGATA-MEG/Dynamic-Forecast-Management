@@ -69,7 +69,7 @@ async function loadPages(s) {
   vi.stubEnv('VITE_API_BASE_URL', s.base);
   try { const v = await (await fetch(`${s.base}/api/versions`, { headers: { Authorization: `Bearer ${s.token}` } })).json(); if (v[0]) localStorage.setItem('df_baseline', String(v[0].id)); } catch { /* offline case */ }
   localStorage.setItem('df_token', s.token); localStorage.setItem('df_user', JSON.stringify(s.user));
-  const names = ['Dashboard', 'Accounts', 'Pipeline', 'Forecast', 'Orders', 'LeadTime', 'Offset', 'Waterfall', 'VersionAnalysis', 'Mrp', 'Boms', 'Customers', 'Products', 'Exceptions', 'AuditLogs', 'Users', 'DataSources', 'Settings'];
+  const names = ['Dashboard', 'Analytics', 'Accounts', 'Pipeline', 'Forecast', 'Orders', 'LeadTime', 'Offset', 'Waterfall', 'VersionAnalysis', 'Mrp', 'Boms', 'Customers', 'Products', 'Exceptions', 'AuditLogs', 'Users', 'DataSources', 'Settings'];
   const pages = {};
   for (const n of names) pages[n] = (await import(`../${n}.jsx`)).default;
   const { ErrorBoundary } = await import('../../ErrorBoundary.jsx');

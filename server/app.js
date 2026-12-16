@@ -10,6 +10,7 @@ import { registerUserRoutes } from './users.js';
 import { registerIngestRoutes } from './ingest.js';
 import { cleanMeta, parseMeta } from './meta.js';
 import { registerDashboardRoutes } from './dashboard.js';
+import { registerAnalyticsRoutes } from './analytics.js';
 import { registerBackupRoutes, RETENTION_YEARS } from './backup.js';
 import { changeNotifier, clientCount, sseHandler } from './events.js';
 import { checkPassword, checkPasswordAsync, hashPassword, needsRehash, rehash, signToken, verifyToken } from './auth.js';
@@ -275,6 +276,7 @@ export function createApp() {
   registerIngestRoutes(app, { verifyToken, writeAudit });
   registerBackupRoutes(app, { verifyToken, writeAudit });
   registerDashboardRoutes(app, { verifyToken, writeAudit });
+  registerAnalyticsRoutes(app, { verifyToken });
   registerFeatureRoutes(app, writeAudit);
 
   const distDir = path.resolve(process.cwd(), process.env.DIST_DIR || 'dist');

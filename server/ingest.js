@@ -5,6 +5,8 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { db } from './db.js';
+import { readRfqBoms } from './rfqLink.js';
+import { parseEsales, applyMasterData } from './esales.js';
 import { hashPassword, signToken } from './auth.js';
 import { parseCsvObjects, ORDER_ALIASES, LT_ALIASES, BOM_ALIASES, FORECAST_ALIASES } from '../src/lib/csv.js';
 
@@ -12,6 +14,7 @@ const httpError = (status, message) => Object.assign(new Error(message), { statu
 export const KINDS = {
   orders: { endpoint: '/api/orders/import', aliases: ORDER_ALIASES, required: ['orderNo', 'partNo', 'qty'], label: 'Orders' },
   forecast: { endpoint: '/api/forecast/import', aliases: FORECAST_ALIASES, required: ['partNo', 'monthKey', 'qty'], label: 'Forecast' },
+  esales: { endpoint: '/api/orders/import', aliases: {}, required: [], label: 'Orders (eSales backlog, Excel)' },
   boms: { endpoint: '/api/boms/import', aliases: BOM_ALIASES, required: ['topPartNo', 'componentPartNo', 'qty'], label: 'BOM' },
   'lead-times': { endpoint: '/api/lead-times/import', aliases: LT_ALIASES, required: ['partNo', 'ltDays'], label: 'Lead times' },
 };
@@ -45,15 +48,19 @@ function serviceToken() {
 }
 
 async function fetchContent(src) {
+  if (src.type === 'rfq-db') { // linked RFQ system: mirror its BOMs
+    const rfq = readRfqBoms(path.resolve(src.location));
+    return { text: JSON.stringify([rfq.rows, [...rfq.products]]), rfq };
+  }
   if (src.type === 'folder') {
     const dir = path.resolve(src.location);
     if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) throw new Error(`Folder not found: ${dir}`);
-    const files = fs.readdirSync(dir).filter((f) => /\.csv$/i.test(f)).map((f) => ({ f, p: path.join(dir, f), m: fs.statSync(path.join(dir, f)).mtimeMs }));
-    if (!files.length) return { empty: true };
+    const files = fs.readdirSync(dir).filter((f) => (src.kind === 'esales' ? /\.xlsx$/i : /\.csv$/i).test(f)).map((f) => ({ f, p: path.join(dir, f), m: fs.statSync(path.join(dir, f)).mtimeMs }));
+    if (!files.length) return { empty: true, what: src.kind === 'esales' ? 'Excel (.xlsx)' : 'CSV' };
     files.sort((a, b) => b.m - a.m);
     const pick = files[0];
     if (fs.statSync(pick.p).size > MAX_BYTES) throw new Error('File is larger than 20 MB');
-    return { text: fs.readFileSync(pick.p, 'utf8'), file: pick.p };
+    return { text: src.kind === 'esales' ? fs.readFileSync(pick.p) : fs.readFileSync(pick.p, 'utf8'), file: pick.p };
   }
   const url = new URL(src.location);
   if (!['http:', 'https:'].includes(url.protocol)) throw new Error('Only http(s) URLs are supported');
@@ -75,14 +82,29 @@ export async function runSource(id, { baseUrl, trigger = 'schedule', force = fal
   try {
     const kind = KINDS[src.kind];
     const got = await fetchContent(src);
-    if (got.empty) { status = 'unchanged'; message = 'No CSV file in the folder'; } else {
+    if (got.empty) { status = 'unchanged'; message = `No ${got.what} file in the folder`; } else {
       fingerprint = crypto.createHash('sha256').update(got.text).digest('hex');
       if (!force && fingerprint === src.last_fingerprint) { status = 'unchanged'; message = 'Same content as the last import'; } else {
-        const { rows, missing } = parseCsvObjects(got.text, kind.aliases);
-        const lacking = missing.filter((m) => kind.required.includes(m));
-        if (lacking.length) throw new Error(`Missing column(s): ${lacking.join(', ')}`);
-        if (!rows.length) throw new Error('The file has no data rows');
-        let payload = rows;
+        let rows; let payload;
+        if (src.kind === 'esales') {
+          const parsed = parseEsales(got.text); applyMasterData(parsed); rows = payload = parsed.orders;
+        } else if (got.rfq) {
+          rows = payload = got.rfq.rows;
+          if (!rows.length) throw new Error('The RFQ system has no BOM lines yet');
+          // keep this app's BOM equal to the RFQ system's for the models it owns: drop lines removed there, add parts that are new
+          db.transaction(() => {
+            const addP = db.prepare('INSERT OR IGNORE INTO products (part_no, description) VALUES (?, ?)');
+            for (const [partNo, description] of got.rfq.products) addP.run(partNo, description);
+            const cur = db.prepare('SELECT id, component_part_no c FROM boms WHERE top_part_no=?'); const del = db.prepare('DELETE FROM boms WHERE id=?');
+            for (const top of got.rfq.tops) { const keep = got.rfq.children.get(top) ?? new Set(); for (const l of cur.all(top)) if (!keep.has(l.c)) del.run(l.id); }
+            for (const [owner, keep] of got.rfq.children) { if (got.rfq.tops.includes(owner)) continue; for (const l of cur.all(owner)) if (!keep.has(l.c)) del.run(l.id); }
+          })();
+        } else {
+          const parsed = parseCsvObjects(got.text, kind.aliases); rows = parsed.rows; payload = rows;
+          const lacking = parsed.missing.filter((m) => kind.required.includes(m));
+          if (lacking.length) throw new Error(`Missing column(s): ${lacking.join(', ')}`);
+          if (!rows.length) throw new Error('The file has no data rows');
+        }
         if (src.kind === 'forecast') {
           const byCode = new Map(db.prepare('SELECT id, code FROM customers WHERE code IS NOT NULL').all().map((c) => [c.code, c.id]));
           payload = rows.map((r) => ({ ...r, customerId: r.customerId || byCode.get(r.customerCode) }));
@@ -125,7 +147,9 @@ export function registerIngestRoutes(app, { verifyToken, writeAudit }) {
     const kind = b.kind ?? cur.kind; const type = b.type ?? cur.type; const location = String(b.location ?? cur.location ?? '').trim(); const name = String(b.name ?? cur.name ?? '').trim();
     if (!name) throw httpError(400, 'Name is required');
     if (!KINDS[kind]) throw httpError(400, 'Unknown data type');
-    if (!['folder', 'url'].includes(type)) throw httpError(400, 'Source type must be folder or url');
+    if (kind === 'esales' && type !== 'folder') throw httpError(400, 'eSales backlog is read from a folder of .xlsx files');
+    if (!['folder', 'url', 'rfq-db'].includes(type)) throw httpError(400, 'Source type must be folder, url or rfq-db');
+    if (type === 'rfq-db' && kind !== 'boms') throw httpError(400, 'The RFQ system link provides BOMs only');
     if (!location) throw httpError(400, 'Location is required');
     if (type === 'url') { let u; try { u = new URL(location); } catch { throw httpError(400, 'Invalid URL'); } if (!['http:', 'https:'].includes(u.protocol)) throw httpError(400, 'Only http(s) URLs are supported'); }
     const interval = Math.round(Number(b.intervalMin ?? cur.interval_min ?? 60));

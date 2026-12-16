@@ -290,7 +290,12 @@ export function registerFeatureRoutes(app, writeAudit) {
     res.json({ ok: true });
   });
 
-  const computeMrp = ({ from, to, basis } = {}) => memo(`mrp|${from || ''}|${to || ''}|${basis || ''}`, () => {
+  const computeMrp = ({ from, to, basis: asked } = {}) => {
+    // no basis chosen and no forecast loaded yet: plan the materials for the orders on hand instead of showing nothing
+    const basis = asked || (db.prepare('SELECT 1 FROM forecast_rows WHERE qty>0 LIMIT 1').get() ? '' : 'total');
+    return computeMrpFor({ from, to, basis });
+  };
+  const computeMrpFor = ({ from, to, basis } = {}) => memo(`mrp|${from || ''}|${to || ''}|${basis || ''}`, () => {
     const off = offsetFor({ from, to });
     // basis: remaining (default) = forecast not yet covered by orders; forecast = full forecast;
     // total = open forecast plus orders (what must be built, counting orders that exceed forecast).

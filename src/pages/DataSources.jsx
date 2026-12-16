@@ -33,9 +33,9 @@ export default function DataSources() {
         <Notice error={msg.error} notice={msg.notice} />
         <form className="inline" onSubmit={add}>
           <input placeholder="Name (e.g. ERP orders)" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required />
-          <select value={form.kind} onChange={(e) => setForm({ ...form, kind: e.target.value })} title="Data type">{Object.entries(kinds).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}</select>
-          <select value={form.type} onChange={(e) => setForm({ ...form, type: e.target.value })} title="Source type"><option value="folder">Folder on the server</option><option value="url">URL (CSV)</option></select>
-          <input style={{ flex: 2 }} placeholder={form.type === 'folder' ? 'Folder path on the server' : 'https://erp.example.com/export/orders.csv'} value={form.location} onChange={(e) => setForm({ ...form, location: e.target.value })} required />
+          <select value={form.kind} onChange={(e) => setForm({ ...form, kind: e.target.value, type: e.target.value === 'esales' ? 'folder' : form.type })} title="Data type">{Object.entries(kinds).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}</select>
+          <select value={form.type} onChange={(e) => setForm({ ...form, type: e.target.value, kind: e.target.value === 'rfq-db' ? 'boms' : form.kind })} title="Source type"><option value="folder">Folder on the server</option><option value="url">URL (CSV)</option><option value="rfq-db">RFQ system database (BOM)</option></select>
+          <input style={{ flex: 2 }} placeholder={form.type === 'folder' ? 'Folder path on the server' : form.type === 'rfq-db' ? 'Path to the RFQ system rfq.db' : 'https://erp.example.com/export/orders.csv'} value={form.location} onChange={(e) => setForm({ ...form, location: e.target.value })} required />
           {form.type === 'url' && <input type="password" placeholder="Access token (optional)" value={form.authToken} onChange={(e) => setForm({ ...form, authToken: e.target.value })} autoComplete="off" />}
           <input type="number" min="5" max="10080" style={{ width: 110 }} value={form.intervalMin} onChange={(e) => setForm({ ...form, intervalMin: e.target.value })} title="Check every N minutes" />
           <button>Add source</button>
@@ -46,7 +46,7 @@ export default function DataSources() {
           <tbody>{info.sources.map((s) => (
             <tr key={s.id} className="clickable" onClick={rowOpen(() => openRuns(s))} title="Click for run history">
               <td data-no-i18n><b>{s.name}</b></td><td>{kinds[s.kind]?.label}</td>
-              <td data-no-i18n title={s.location}>{s.type === 'folder' ? '📁' : '🌐'} {s.location.length > 38 ? `…${s.location.slice(-37)}` : s.location}</td>
+              <td data-no-i18n title={s.location}>{s.type === 'folder' ? '📁' : s.type === 'rfq-db' ? '🔗' : '🌐'} {s.location.length > 38 ? `…${s.location.slice(-37)}` : s.location}</td>
               <td data-no-i18n>{s.intervalMin} min</td><td data-no-i18n>{s.lastRunAt ? `${s.lastRunAt} UTC` : '—'}</td>
               <td>{s.lastStatus ? <><span className={`badge ${STATUS_CLASS[s.lastStatus]}`}>{STATUS_LABEL[s.lastStatus]}</span> <small data-no-i18n>{s.lastMessage}</small></> : '—'}</td>
               <td><input type="checkbox" checked={s.enabled} onChange={(e) => act(() => apiFetch(`/api/data-sources/${s.id}`, { method: 'PUT', body: JSON.stringify({ enabled: e.target.checked }) }))} /></td>
