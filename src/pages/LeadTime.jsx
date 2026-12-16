@@ -73,6 +73,7 @@ function QuoteTab({ useStock }) {
 
 function PartsTab({ useStock, onChanged }) {
   const { data, error } = useApi(`/api/lead-times${qs({ useStock: useStock ? '' : '0' })}`);
+  const [bulk, setBulk] = useState({ line: '', ltDays: 30, shipDays: 3, overwrite: false });
   const [kind, setKind] = useState(''); const [q, setQ] = useState(''); const [msg, setMsg] = useState({ error: '', notice: '' });
   const save = async (p, patch) => {
     setMsg({ error: '', notice: '' });
@@ -80,11 +81,28 @@ function PartsTab({ useStock, onChanged }) {
   };
   if (error) return <div className="error">{error}</div>;
   if (!data) return 'Loading…';
-  const rows = data.filter((p) => (!kind || p.kind === kind) && (!q || p.partNo.toLowerCase().includes(q.toLowerCase())));
+  const applyBulk = async () => {
+    setMsg({ error: '', notice: '' });
+    try { const r = await apiFetch('/api/lead-times/bulk', { method: 'PUT', body: JSON.stringify({ ...bulk, ltDays: Number(bulk.ltDays), shipDays: Number(bulk.shipDays) }) }); setMsg({ error: '', notice: `${r.set} of ${r.models} models updated` }); onChanged?.(); } catch (e) { setMsg({ error: e.message, notice: '' }); }
+  };
+  const rows = data.filter((p) => (!kind || p.kind === kind) && (!q || p.partNo.toLowerCase().includes(q.toLowerCase()))).sort((a, b) => b.orderQty - a.orderQty || a.partNo.localeCompare(b.partNo));
+  const lines = [...new Set(data.filter((p) => p.kind === 'model' && p.prodLine).map((p) => p.prodLine))].sort();
+  const missingModels = data.filter((p) => p.kind === 'model' && p.ltDays == null).length;
   const cell = (p, key) => <input className="cell" type="number" min="0" key={`${p.partNo}-${key}-${p[key] ?? ''}`} defaultValue={p[key] ?? ''} placeholder="—" onBlur={(e) => e.target.value !== String(p[key] ?? '') && e.target.value !== '' && save(p, { [key]: Number(e.target.value) })} />;
   return (
     <>
       <Notice error={msg.error} notice={msg.notice} />
+      <div className="bulk-lt">
+        <b>Set the production time of models</b>
+        <p className="hint">{missingModels ? `${missingModels} models have no lead time yet. Set one per model in the table below, or give a whole product line the same time here.` : 'Every model has a lead time. Change one in the table below, or reset a whole product line here.'}</p>
+        <div className="inline">
+          <select value={bulk.line} onChange={(e) => setBulk({ ...bulk, line: e.target.value })}><option value="">All models</option>{lines.map((l) => <option key={l} value={l}>{l}</option>)}</select>
+          <label className="chk">Production LT (days) <input type="number" min="0" className="cell" value={bulk.ltDays} onChange={(e) => setBulk({ ...bulk, ltDays: e.target.value })} /></label>
+          <label className="chk">Shipping (days) <input type="number" min="0" className="cell" value={bulk.shipDays} onChange={(e) => setBulk({ ...bulk, shipDays: e.target.value })} /></label>
+          <label className="chk"><input type="checkbox" checked={bulk.overwrite} onChange={(e) => setBulk({ ...bulk, overwrite: e.target.checked })} /> Also replace existing values</label>
+          <button onClick={applyBulk}>Apply to models</button>
+        </div>
+      </div>
       <CsvImport endpoint="/api/lead-times/import" aliases={LT_ALIASES} required={['partNo', 'ltDays']} label="Import lead times (CSV)" example="partNo, ltDays, shipDays, note"
         onDone={(r) => { setMsg({ error: '', notice: `Imported ${r.imported}, rejected ${r.rejected}` }); onChanged?.(); }} onError={(e) => setMsg({ error: e, notice: '' })} />
       <div className="inline">
@@ -94,9 +112,9 @@ function PartsTab({ useStock, onChanged }) {
       </div>
       <p className="hint">Material = purchase LT. Model / sub-assembly = its own production LT. Shipping days apply to models. Total LT is recalculated from the BOM (materials in stock count as 0).</p>
       <div className="scroll"><table>
-        <thead><tr><th>Part</th><th>Type</th><th className="num">LT (days)</th><th className="num">Ship (days)</th><th className="num">On hand</th><th className="num">Total LT</th><th>Bottleneck</th></tr></thead>
+        <thead><tr><th>Part</th><th>Type</th><th>Line</th><th className="num">Ordered qty</th><th className="num">LT (days)</th><th className="num">Ship (days)</th><th className="num">On hand</th><th className="num">Total LT</th><th>Bottleneck</th></tr></thead>
         <tbody>{rows.map((p) => (
-          <tr key={p.partNo}><td>{p.partNo}</td><td><span className="badge">{p.kind}</span></td><td className="num">{cell(p, 'ltDays')}</td>
+          <tr key={p.partNo}><td>{p.partNo}</td><td><span className="badge">{p.kind}</span></td><td data-no-i18n>{p.prodLine || '—'}</td><td className="num">{fmt(p.orderQty)}</td><td className="num">{cell(p, 'ltDays')}</td>
             <td className="num">{p.kind === 'model' || p.kind === 'sub-assembly' ? cell(p, 'shipDays') : '—'}</td><td className="num">{p.onHand != null ? fmt(p.onHand) : '—'}</td>
             <td className="num">{p.total ? <b>{p.total.totalDays}</b> : '—'}</td>
             <td className="hint" title={p.total?.criticalPath.join(' → ')}>{p.total?.bottleneck ? `${p.total.bottleneck.partNo} (${p.total.bottleneck.days}d)` : ''}{p.total?.missing.length ? ` · ${p.total.missing.length} without LT` : ''}</td></tr>))}</tbody>
@@ -106,12 +124,12 @@ function PartsTab({ useStock, onChanged }) {
 }
 
 export default function LeadTime() {
-  const [tab, setTab] = useState('orders'); const [useStock, setUseStock] = useState(true); const [tick, setTick] = useState(0);
+  const [tab, setTab] = useState('parts'); const [useStock, setUseStock] = useState(true); const [tick, setTick] = useState(0);
   const T = (id, label) => <button key={id} className={tab === id ? 'on' : ''} onClick={() => setTab(id)}>{label}</button>;
   return (
     <section className="panel">
       <h2>Lead time & short-order check</h2>
-      <div className="tabs">{T('orders', 'Open orders')}{T('quote', 'Quote check')}{T('parts', 'Lead times')}
+      <div className="tabs">{T('parts', 'Lead times')}{T('orders', 'Open orders')}{T('quote', 'Quote check')}
         <label className="chk" style={{ marginLeft: 'auto' }}><input type="checkbox" checked={useStock} onChange={(e) => setUseStock(e.target.checked)} /> Count on-hand stock as 0-day material</label></div>
       {tab === 'orders' && <OrdersTab key={tick} useStock={useStock} />}
       {tab === 'quote' && <QuoteTab key={tick} useStock={useStock} />}

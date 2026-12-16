@@ -9,6 +9,7 @@ import { guard, requireInScope } from './rbac.js';
 import { registerUserRoutes } from './users.js';
 import { registerIngestRoutes } from './ingest.js';
 import { cleanMeta, parseMeta } from './meta.js';
+import { registerDashboardRoutes } from './dashboard.js';
 import { registerBackupRoutes, RETENTION_YEARS } from './backup.js';
 import { changeNotifier, clientCount, sseHandler } from './events.js';
 import { checkPassword, checkPasswordAsync, hashPassword, needsRehash, rehash, signToken, verifyToken } from './auth.js';
@@ -273,6 +274,7 @@ export function createApp() {
   registerUserRoutes(app, { verifyToken, writeAudit });
   registerIngestRoutes(app, { verifyToken, writeAudit });
   registerBackupRoutes(app, { verifyToken, writeAudit });
+  registerDashboardRoutes(app, { verifyToken, writeAudit });
   registerFeatureRoutes(app, writeAudit);
 
   const distDir = path.resolve(process.cwd(), process.env.DIST_DIR || 'dist');

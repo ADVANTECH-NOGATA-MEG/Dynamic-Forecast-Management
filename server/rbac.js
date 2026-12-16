@@ -47,9 +47,9 @@ const RULES = [
   [/^\/(versions|waterfall|compare)(\/|$)/, 'versions'],
   [/^\/offset\/by-part/, 'analytics'],
   [/^\/offset(\/|$)/, 'offset'],
-  [/^\/(insights|mrp|assistant|pipeline)(\/|$)/, 'analytics'],
+  [/^\/(insights|mrp|assistant|pipeline|dashboard)(\/|$)/, 'analytics'],
   [/^\/(activities|opportunities)(\/|$)/, 'crm'],
-  [/^\/bootstrap$/, 'core'],
+  [/^\/(bootstrap|process-map|overview)$/, 'core'],
 ];
 
 export function classify(path) {

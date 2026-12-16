@@ -45,14 +45,16 @@ function snapshotRows(ref) {
   return rows;
 }
 
+const text = (v) => { const t = String(v ?? '').trim(); return t ? t.slice(0, 100) : null; };
+
 export function registerFeatureRoutes(app, writeAudit) {
   // Warm the shared calculations once at startup so the first user does not pay for them.
   setImmediate(() => { try { forecastRows(); orderRows(); offsetFor({}); } catch (e) { console.warn('[warm-up] skipped:', e.message); } });
 
   const exc = db.prepare('INSERT INTO import_exceptions (source,row_ref,customer_code,part_no,error) VALUES (?,?,?,?,?)');
-  const upsertOrder = db.prepare(`INSERT INTO orders (order_no, customer_id, part_no, month_key, qty, status, order_date, requested_date, meta) VALUES (?,?,?,?,?,?,?,?,?)
+  const upsertOrder = db.prepare(`INSERT INTO orders (order_no, customer_id, part_no, month_key, qty, status, order_date, requested_date, meta, plant, prod_line, district, amount_jpy) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
     ON CONFLICT(order_no, part_no) DO UPDATE SET customer_id=excluded.customer_id, month_key=excluded.month_key, qty=excluded.qty, status=excluded.status,
-      order_date=COALESCE(excluded.order_date, orders.order_date), requested_date=COALESCE(excluded.requested_date, orders.requested_date), meta=COALESCE(excluded.meta, orders.meta), updated_at=datetime('now')`);
+      order_date=COALESCE(excluded.order_date, orders.order_date), requested_date=COALESCE(excluded.requested_date, orders.requested_date), meta=COALESCE(excluded.meta, orders.meta), plant=COALESCE(excluded.plant, orders.plant), prod_line=COALESCE(excluded.prod_line, orders.prod_line), district=COALESCE(excluded.district, orders.district), amount_jpy=COALESCE(excluded.amount_jpy, orders.amount_jpy), updated_at=datetime('now')`);
 
   // ---- Orders -------------------------------------------------------------
   app.get('/api/orders', verifyToken, (req, res) => {
@@ -104,7 +106,8 @@ export function registerFeatureRoutes(app, writeAudit) {
         else if (!validQty(qty)) error = 'Invalid qty';
         else if ((orderDate && !isDate(orderDate)) || (requestedDate && !isDate(requestedDate))) error = 'Invalid date (expected YYYY-MM-DD)';
         if (error) { exc.run('order-import', r?.rowRef || orderNo || null, r?.customerCode || null, partNo || null, error); rejected += 1; continue; }
-        upsertOrder.run(orderNo, customerId, partNo, monthKey, Math.round(qty), status, orderDate, requestedDate, cleanMeta(r?.meta));
+        upsertOrder.run(orderNo, customerId, partNo, monthKey, Math.round(qty), status, orderDate, requestedDate, cleanMeta(r?.meta), text(r?.plant), text(r?.prodLine), text(r?.district), Number.isFinite(Number(r?.amountJpy)) && r?.amountJpy !== '' && r?.amountJpy != null ? Number(r.amountJpy) : null);
+        if (r?.prodLine) db.prepare('UPDATE products SET prod_line=? WHERE part_no=? AND prod_line IS NULL').run(text(r.prodLine), partNo);
         imported += 1;
       }
     })();
@@ -313,15 +316,15 @@ export function registerFeatureRoutes(app, writeAudit) {
 
   app.get('/api/lead-times', verifyToken, (req, res) => {
     const ctx = ltContext(req.query.useStock !== '0');
-    const parts = db.prepare('SELECT part_no as partNo, description FROM products ORDER BY part_no').all();
+    const parts = db.prepare("SELECT p.part_no as partNo, p.description, p.prod_line as prodLine, COALESCE((SELECT SUM(qty) FROM orders o WHERE o.part_no=p.part_no AND o.status<>'Cancelled'),0) as orderQty FROM products p ORDER BY p.part_no").all();
     const tops = new Set(ctx.bom.keys()); const comps = new Set([...ctx.bom.values()].flat().map((c) => c.partNo));
     const used = new Map();
     for (const [top, list] of ctx.bom) for (const c of list) { if (!used.has(c.partNo)) used.set(c.partNo, []); used.get(c.partNo).push(top); }
     const rows = parts.map((p) => {
       const rec = ctx.lt.get(p.partNo);
-      const kind = tops.has(p.partNo) ? (comps.has(p.partNo) ? 'sub-assembly' : 'model') : comps.has(p.partNo) ? 'material' : 'other';
+      const kind = tops.has(p.partNo) ? (comps.has(p.partNo) ? 'sub-assembly' : 'model') : comps.has(p.partNo) ? 'material' : p.orderQty > 0 ? 'model' : 'other'; // an ordered item with no BOM yet is a model too
       const calc = tops.has(p.partNo) ? computeLeadTime(p.partNo, 1, ctx) : null;
-      return { partNo: p.partNo, description: p.description, kind, ltDays: rec?.ltDays ?? null, shipDays: rec?.shipDays ?? 0, usedIn: (used.get(p.partNo) || []).length, onHand: ctx.stock?.get(p.partNo) ?? null,
+      return { partNo: p.partNo, description: p.description, prodLine: p.prodLine, orderQty: p.orderQty, kind, ltDays: rec?.ltDays ?? null, shipDays: rec?.shipDays ?? 0, usedIn: (used.get(p.partNo) || []).length, onHand: ctx.stock?.get(p.partNo) ?? null,
         total: calc && { totalDays: calc.totalDays, materialDays: calc.materialDays, productionDays: calc.productionDays, shipDays: calc.shipDays, bottleneck: calc.bottleneck, criticalPath: calc.criticalPath.map((x) => x.partNo), missing: calc.missing } };
     });
     res.json(rows);
@@ -336,6 +339,20 @@ export function registerFeatureRoutes(app, writeAudit) {
       ON CONFLICT(part_no) DO UPDATE SET lt_days=excluded.lt_days, ship_days=excluded.ship_days, note=excluded.note, updated_at=datetime('now')`).run(partNo, ltDays, shipDays, note);
     writeAudit(req.user.username, 'upsert', 'lead_times', partNo, null, { ltDays, shipDays });
     res.json({ ok: true });
+  });
+
+  // Same production / shipping time for every model of a product line (or all models), e.g. "ATJE: 30 days + 3 days shipping".
+  app.put('/api/lead-times/bulk', verifyToken, (req, res) => {
+    const line = String(req.body?.line || '').trim();
+    const ltDays = dayNum(req.body?.ltDays ?? 0, 'ltDays'); const shipDays = dayNum(req.body?.shipDays ?? 0, 'shipDays');
+    const overwrite = !!req.body?.overwrite;
+    const ctx = ltContext(false); const comps = new Set([...ctx.bom.values()].flat().map((c) => c.partNo));
+    const models = db.prepare("SELECT p.part_no as partNo, p.prod_line as prodLine FROM products p WHERE (EXISTS (SELECT 1 FROM orders o WHERE o.part_no=p.part_no) OR p.part_no IN (SELECT top_part_no FROM boms))")
+      .all().filter((p) => !comps.has(p.partNo) && (!line || p.prodLine === line));
+    const up = db.prepare(`INSERT INTO lead_times (part_no, lt_days, ship_days) VALUES (?,?,?) ${overwrite ? "ON CONFLICT(part_no) DO UPDATE SET lt_days=excluded.lt_days, ship_days=excluded.ship_days, updated_at=datetime('now')" : 'ON CONFLICT(part_no) DO NOTHING'}`);
+    let set = 0; db.transaction(() => { for (const m of models) set += up.run(m.partNo, ltDays, shipDays).changes; })();
+    writeAudit(req.user.username, 'bulk', 'lead_times', line || 'all models', null, { ltDays, shipDays, overwrite, set });
+    res.json({ ok: true, models: models.length, set });
   });
 
   app.post('/api/lead-times/import', verifyToken, (req, res) => {
@@ -601,8 +618,8 @@ export function registerFeatureRoutes(app, writeAudit) {
   });
 
   // ---- Backup / restore (admin) -------------------------------------------
-  const BACKUP_TABLES = ['customers', 'products', 'boms', 'forecast_rows', 'orders', 'forecast_versions', 'forecast_version_rows', 'inventory', 'lead_times', 'activities', 'opportunities'];
-  const OPTIONAL_TABLES = new Set(['lead_times', 'activities', 'opportunities']); // absent in backups made before these existed
+  const BACKUP_TABLES = ['customers', 'products', 'boms', 'forecast_rows', 'orders', 'forecast_versions', 'forecast_version_rows', 'inventory', 'lead_times', 'activities', 'opportunities', 'process_map'];
+  const OPTIONAL_TABLES = new Set(['lead_times', 'activities', 'opportunities', 'process_map']); // absent in backups made before these existed
   const adminOnly = (req, _res, next) => (req.user?.role === 'admin' ? next() : next(httpError(403, 'Admin role required')));
 
   app.get('/api/backup', verifyToken, adminOnly, (req, res) => {

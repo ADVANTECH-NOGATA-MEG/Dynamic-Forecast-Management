@@ -176,6 +176,13 @@ export function initDb() {
   const custCols = db.prepare('PRAGMA table_info(customers)').all().map((c) => c.name);
   if (!custCols.includes('meta')) db.exec('ALTER TABLE customers ADD COLUMN meta TEXT'); // extra source fields (JSON): sales entity, sales person, end customers, ...
   if (!orderCols.includes('meta')) db.exec('ALTER TABLE orders ADD COLUMN meta TEXT'); // extra source fields (JSON): end customer, sales, amounts, ...
+  for (const [col, ddl] of [['plant', 'TEXT'], ['prod_line', 'TEXT'], ['district', 'TEXT'], ['amount_jpy', 'REAL']]) if (!orderCols.includes(col)) db.exec(`ALTER TABLE orders ADD COLUMN ${col} ${ddl}`);
+  const prodCols = db.prepare('PRAGMA table_info(products)').all().map((c) => c.name);
+  if (!prodCols.includes('prod_line')) db.exec('ALTER TABLE products ADD COLUMN prod_line TEXT');
+  db.exec(`CREATE TABLE IF NOT EXISTS process_map (line TEXT PRIMARY KEY, process TEXT NOT NULL CHECK (process IN ('SMT','Assembly','Other')), updated_at TEXT NOT NULL DEFAULT (datetime('now')))`);
+  // rows imported before these became real columns keep the values in meta: copy them over once
+  db.exec(`UPDATE orders SET plant=json_extract(meta,'$.Plant'), prod_line=json_extract(meta,'$."Product line"'), district=json_extract(meta,'$."Sales district"'), amount_jpy=json_extract(meta,'$."Amount JPY"') WHERE meta IS NOT NULL AND plant IS NULL AND prod_line IS NULL AND district IS NULL AND amount_jpy IS NULL`);
+  db.exec('UPDATE products SET prod_line=(SELECT o.prod_line FROM orders o WHERE o.part_no=products.part_no AND o.prod_line IS NOT NULL LIMIT 1) WHERE prod_line IS NULL');
 
   const userCols = db.prepare('PRAGMA table_info(users)').all().map((c) => c.name);
   for (const [col, ddl] of [['display_name', 'TEXT'], ['email', 'TEXT'], ['active', 'INTEGER NOT NULL DEFAULT 1'], ['token_version', 'INTEGER NOT NULL DEFAULT 0'], ['must_change_password', 'INTEGER NOT NULL DEFAULT 0'], ['last_login_at', 'TEXT']]) {

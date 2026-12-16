@@ -1,9 +1,8 @@
 import React, { useEffect } from 'react';
-import { Area, Bar, CartesianGrid, Cell, ComposedChart, Legend, Line, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { fmt, pct, useApi } from '../lib/hooks.js';
 import { useBaseline } from '../lib/baseline.js';
+import DashboardBreakdown from '../components/DashboardBreakdown.jsx';
 
-const COLORS = ['#315ee7', '#14b8a6', '#f59e0b', '#a855f7', '#ef4444', '#64748b'];
 const Metric = ({ title, value, sub, tone, flash }) => <section className={`metric ${flash ? 'flash' : ''}`}><small>{title}</small><strong className={tone}>{value}</strong>{sub && <span className="sub">{sub}</span>}</section>;
 const heat = (v, max) => (v && max ? `rgba(220,38,38,${0.08 + 0.55 * (v / max)})` : 'transparent');
 
@@ -62,29 +61,9 @@ export default function Dashboard() {
         </section>
       )}
 
-      <div className="two-col">
-        <section className="panel">
-          <h2>Forecast vs. orders by month</h2>
-          <div className="chart"><ResponsiveContainer width="100%" height={260}>
-            <ComposedChart data={d.months}><CartesianGrid strokeDasharray="3 3" /><XAxis dataKey="monthKey" /><YAxis /><Tooltip /><Legend />
-              <Area dataKey="forecast" fill="#dbe6ff" stroke="#9db7f5" name="Forecast" /><Bar dataKey="orders" fill="#315ee7" name="Orders" /><Line dataKey="gap" stroke="#f59e0b" strokeWidth={2} name="Uncovered" />
-            </ComposedChart></ResponsiveContainer></div>
-        </section>
-        <section className="panel">
-          <h2>Regional distribution</h2>
-          <div className="chart"><ResponsiveContainer width="100%" height={260}>
-            <PieChart><Pie data={d.regions} dataKey="forecast" nameKey="region" innerRadius={55} outerRadius={90} label={(p) => p.region}>{d.regions.map((r, i) => <Cell key={r.region} fill={COLORS[i % COLORS.length]} />)}</Pie><Tooltip formatter={(v) => fmt(v)} /></PieChart>
-          </ResponsiveContainer></div>
-        </section>
-      </div>
+      <DashboardBreakdown />
 
       <div className="two-col">
-        <section className="panel">
-          <h2>Top customers by volume</h2>
-          <table><thead><tr><th>Customer</th><th className="num">Forecast</th><th className="num">Orders</th><th>Coverage</th></tr></thead>
-            <tbody>{d.topCustomers.map((c) => <tr key={c.customerId}><td>{c.name}</td><td className="num">{fmt(c.forecast)}</td><td className="num">{fmt(c.orders)}</td>
-              <td><div className="bar-bg"><div className={`bar-fg ${c.coverage < 0.3 ? 'risk' : ''}`} style={{ width: `${Math.round((c.coverage ?? 0) * 100)}%` }} /></div></td></tr>)}</tbody></table>
-        </section>
         <section className="panel">
           <h2>At-risk customers (&lt; 30% coverage)</h2>
           {d.atRisk.length ? <table><thead><tr><th>Customer</th><th className="num">Coverage</th><th className="num">Open</th></tr></thead>
@@ -92,11 +71,11 @@ export default function Dashboard() {
         </section>
       </div>
 
-      <section className="panel" style={{ marginTop: 16 }}>
+      {d.heatmap.rows.length > 0 && <section className="panel" style={{ marginTop: 16 }}>
         <h2>Gap heatmap (uncovered forecast, top customers × first months)</h2>
         <div className="scroll"><table className="heat"><thead><tr><th>Customer</th>{d.heatmap.months.map((m) => <th key={m} className="num">{m}</th>)}</tr></thead>
           <tbody>{d.heatmap.rows.map((r) => <tr key={r.customerId}><td>{r.name}</td>{r.cells.map((v, i) => <td key={i} className="num" style={{ background: heat(v, d.heatmap.max) }}>{v ? fmt(v) : '—'}</td>)}</tr>)}</tbody></table></div>
-      </section>
+      </section>}
 
       <div className="two-col">
         <section className="panel"><h2>Products with the highest gap</h2>

@@ -25,6 +25,7 @@ for (const r of rows) {
     rowRef: String(orders.length + 2), orderNo: n === 1 ? base : `${base}/${n}`, customerCode: code, partNo, qty: Number(r.QTY),
     monthKey: String(r.YYYYMM).replace(/^(\d{4})(\d{2})$/, '$1-$2'), orderDate: iso(r.ORDER_DATE), requestedDate: due,
     status: r.BacklogIsConfirmed === 'N' ? 'Pending' : 'Confirmed',
+    plant: r.Plant, prodLine: r.PROD_LINE, district: r.SALES_DISTRICT, amountJpy: r.JPY === '' ? null : Number(r.JPY),
     meta: {
       'End customer': r.EndCust_NAME, 'Sales entity': r.SALES_ENTITY, 'Sales region': r.SALES_REGION, 'Sales district': r.SALES_DISTRICT, Plant: r.Plant, Corp: r.Corp,
       'Sales person': r.SALES_NAME, 'Customer required date': iso(r.REQUIRE_DATE), 'Confirmed date': iso(r.CONFIRM_DATE), 'Product division': r.PROD_DIVISION, 'Product group': r.PROD_GROUP,

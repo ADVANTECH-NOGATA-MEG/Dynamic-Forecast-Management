@@ -23,6 +23,7 @@ import VersionAnalysis from './pages/VersionAnalysis.jsx';
 import Users from './pages/Users.jsx';
 import DataSources from './pages/DataSources.jsx';
 import TaskPanel from './components/TaskPanel.jsx';
+import PageOverview from './components/PageOverview.jsx';
 import ChangePassword from './components/ChangePassword.jsx';
 import { PAGE_RESOURCE, PermissionContext } from './lib/permissions.js';
 import { ReadOnlyGuard } from './components/ReadOnlyGuard.jsx';
@@ -102,6 +103,7 @@ export default function App() {
         {readOnly && <div className="readonly-note">Read-only access: your role can view this page but not change it.</div>}
         <ErrorBoundary key={current}>
         <ReadOnlyGuard key={current} readOnly={readOnly}>
+        {current !== 'dashboard' && current !== 'users' && current !== 'settings' && current !== 'logs' && <PageOverview page={current} />}
         {current === 'dashboard' && <Dashboard />}
         {current === 'accounts' && <Accounts />}
         {current === 'analysis' && <VersionAnalysis />}

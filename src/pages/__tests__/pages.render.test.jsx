@@ -151,7 +151,7 @@ describe('no page can crash', () => {
     await settleAll();
     if (process.env.COLLECT_I18N) fs.writeFileSync(path.join(os.tmpdir(), `i18n-missing-${lang}.json`), JSON.stringify([...missing], null, 1));
     // data (customer / part names, hostile test text) is expected to stay as typed; UI text must not
-    const ui = [...missing].filter((m) => !/[\u3040-\u30ff\u3400-\u9fff]/.test(m) && !/^[A-Z0-9][A-Z0-9\-_.]*$/.test(m) && !/very long name|WEIRD|PN <b>|<img|Acme|Borealis|Cobalt|Delta|Evergreen|Fuji|Opp Customer|^New program|^· |^[A-Z]{2,}-[0-9A-Z]+(, |$)|revision$|baseline$|review meeting|customer forecast$|rush order|forecast review|expects \+/.test(m));
+    const ui = [...missing].filter((m) => !/[\u3040-\u30ff\u3400-\u9fff]/.test(m) && !/^[·\s]*[A-Z0-9][A-Z0-9\-_.]*(\s*(→|,)\s*[A-Z0-9][A-Z0-9\-_.]*)*$/.test(m) && !/very long name|WEIRD|PN <b>|<img|Acme|Borealis|Cobalt|Delta|Evergreen|Fuji|Opp Customer|^New program|^· |^[A-Z]{2,}-[0-9A-Z]+(, |$)|revision$|baseline$|review meeting|customer forecast$|rush order|forecast review|expects \+/.test(m));
     expect(ui).toEqual([]);
   }, 300000);
 });

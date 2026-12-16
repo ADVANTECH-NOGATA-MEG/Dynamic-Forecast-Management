@@ -423,4 +423,52 @@ describe('data-analysis assistant', () => {
     expect((await call(`/api/customers/${c.id}`)).data).toMatchObject({ name: 'Attr Co 2', meta: { 'Sales person': 'A. Sales' } });
     expect((await call('/api/customers/999999')).status).toBe(404);
   });
+
+  it('dashboard: quantity and amount by plant / process / district, biggest customers first, urgent vs stable, drill-down rows', async () => {
+    const small = (await call('/api/customers', { method: 'POST', body: { code: 'DS', name: 'Small Co' } })).data;
+    const big = (await call('/api/customers', { method: 'POST', body: { code: 'DB', name: 'Big Co' } })).data;
+    for (const p of ['DP-1', 'DP-2']) await call('/api/products', { method: 'POST', body: { partNo: p } });
+    const mk = (orderNo, cc, partNo, qty, od, rd, plant, prodLine, district, jpy) => ({ orderNo, customerCode: cc, partNo, qty, orderDate: od, requestedDate: rd, plant, prodLine, district, amountJpy: jpy });
+    const imp = await call('/api/orders/import', { method: 'POST', body: { rows: [
+      mk('D1', 'DB', 'DP-1', 100, '2027-01-01', '2027-06-01', 'JPM1', 'LINE-A', 'Osaka', 1000),   // 151 days ahead: stable
+      mk('D2', 'DB', 'DP-1', 50, '2027-05-01', '2027-06-10', 'JPM2', 'LINE-B', 'Osaka', 500),     // 40 days: urgent (<= 90)
+      mk('D3', 'DS', 'DP-2', 10, '2027-01-01', '2027-06-20', 'JPM1', 'LINE-A', 'Tokyo', 90),
+    ] } });
+    expect(imp.data.imported).toBe(3);
+    await call('/api/process-map', { method: 'PUT', body: { assign: [{ line: 'LINE-A', process: 'SMT' }, { line: 'LINE-B', process: 'Assembly' }] } });
+    expect((await call('/api/process-map', { method: 'PUT', body: { line: 'X', process: 'Nope' } })).status).toBe(400);
+    const d = (await call('/api/dashboard/breakdown?by=plant')).data;
+    const m = d.months.find((x) => x.monthKey === '2027-06');
+    expect(m).toMatchObject({ orderQty: 160, orderJpy: 1590, urgentQty: 50, stableQty: 110 });
+    expect(m.groups.JPM1).toEqual({ qty: 110, jpy: 1090 }); expect(m.groups.JPM2).toEqual({ qty: 50, jpy: 500 });
+    const names = d.customers.filter((c) => c.orderQty > 0).map((c) => c.name);
+    expect(names.indexOf('Big Co')).toBeLessThan(names.indexOf('Small Co')); // biggest first
+    expect(d.districts[0]).toMatchObject({ district: 'Osaka', orderQty: 150 });
+    expect(d.byProcess.find((x) => x.name === 'SMT').orderQty).toBe(110); expect(d.byProcess.find((x) => x.name === 'Assembly').orderQty).toBe(50);
+    const heatRow = d.heat.rows.find((r) => r.name === 'Big Co'); const col = d.heat.months.indexOf('2027-06');
+    expect(heatRow.cells[col]).toEqual({ urgent: 50, stable: 100 });
+    expect((await call('/api/dashboard/breakdown?by=process&plant=JPM1')).data.totals.orderQty).toBe(110);
+    expect((await call(`/api/dashboard/breakdown?urgentDays=30&customerId=${big.id}`)).data.totals.urgentQty).toBe(0);
+    const lines = (await call(`/api/dashboard/lines?customerId=${big.id}&urgency=urgent`)).data;
+    expect(lines.orders.map((o) => o.orderNo)).toEqual(['D2']); expect(lines.summary).toMatchObject({ orderQty: 50, orderJpy: 500 });
+    expect(small.id).toBeGreaterThan(0);
+  });
+
+  it('sets lead times for whole product lines; ordered items without a BOM count as models', async () => {
+    await call('/api/customers', { method: 'POST', body: { code: 'LB', name: 'LT Bulk' } });
+    for (const p of ['LB-1', 'LB-2', 'LB-3']) await call('/api/products', { method: 'POST', body: { partNo: p } });
+    await call('/api/orders/import', { method: 'POST', body: { rows: [
+      { orderNo: 'L1', customerCode: 'LB', partNo: 'LB-1', qty: 5, monthKey: '2027-02', prodLine: 'LA' }, { orderNo: 'L2', customerCode: 'LB', partNo: 'LB-2', qty: 7, monthKey: '2027-02', prodLine: 'LA' },
+      { orderNo: 'L3', customerCode: 'LB', partNo: 'LB-3', qty: 9, monthKey: '2027-02', prodLine: 'LB' }] } });
+    await call('/api/lead-times', { method: 'PUT', body: { partNo: 'LB-2', ltDays: 99, shipDays: 1 } });
+    let list = (await call('/api/lead-times')).data; const row = (n) => list.find((x) => x.partNo === n);
+    expect(row('LB-1')).toMatchObject({ kind: 'model', prodLine: 'LA', orderQty: 5, ltDays: null });
+    const r = await call('/api/lead-times/bulk', { method: 'PUT', body: { line: 'LA', ltDays: 30, shipDays: 3 } });
+    expect(r.data).toMatchObject({ models: 2, set: 1 }); // LB-2 already had a value and is kept
+    list = (await call('/api/lead-times')).data;
+    expect(row('LB-1')).toMatchObject({ ltDays: 30, shipDays: 3 }); expect(row('LB-2').ltDays).toBe(99); expect(row('LB-3').ltDays).toBeNull();
+    await call('/api/lead-times/bulk', { method: 'PUT', body: { line: 'LA', ltDays: 30, shipDays: 3, overwrite: true } });
+    expect(((await call('/api/lead-times')).data.find((x) => x.partNo === 'LB-2')).ltDays).toBe(30);
+    expect((await call('/api/lead-times/bulk', { method: 'PUT', body: { ltDays: -1 } })).status).toBe(400);
+  });
 });
