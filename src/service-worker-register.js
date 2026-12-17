@@ -23,11 +23,13 @@ export const registerServiceWorker = async () => {
     return null;
   }
 
+  // wait until the page has loaded, and retry once: the first fetch can fail while the server restarts
+  if (document.readyState !== 'complete') await new Promise((r) => window.addEventListener('load', r, { once: true }));
   try {
-    const registration = await navigator.serviceWorker.register('/service-worker.js', {
-      scope: '/',
-      updateViaCache: 'none'
-    });
+    const registration = await (async () => {
+      try { return await navigator.serviceWorker.register('/service-worker.js', { scope: '/', updateViaCache: 'none' }); }
+      catch { await new Promise((r) => setTimeout(r, 3000)); return navigator.serviceWorker.register('/service-worker.js', { scope: '/', updateViaCache: 'none' }); }
+    })();
 
     console.log('[PWA] Service Worker 注册成功:', registration);
 

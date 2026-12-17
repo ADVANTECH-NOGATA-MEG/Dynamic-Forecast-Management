@@ -36,6 +36,11 @@ self.addEventListener('activate', (event) => {
   self.clients.claim();
 });
 
+// Logout clears cached API responses so another user cannot read them offline.
+self.addEventListener('message', (event) => {
+  if (event.data === 'clear-api-cache') event.waitUntil(caches.delete(API_CACHE_NAME));
+});
+
 // 拦截请求 - 网络优先策略（带缓存回退）
 self.addEventListener('fetch', (event) => {
   const { request } = event;
@@ -43,6 +48,11 @@ self.addEventListener('fetch', (event) => {
 
   // API 请求 - 网络优先
   if (url.pathname.startsWith('/api/')) {
+    // Never cache writes, auth or health calls; only authenticated GET reads fall back offline.
+    if (request.method !== 'GET' || url.pathname.startsWith('/api/auth/') || url.pathname === '/api/health') {
+      event.respondWith(fetch(request));
+      return;
+    }
     event.respondWith(
       fetch(request)
         .then((response) => {

@@ -8,15 +8,16 @@
     "dev:api": "node server/index.js",
     "dev:all": "npm-run-all --parallel dev:api dev",
     "build": "vite build",
+    "start": "npm run build && node server/index.js",
     "lint": "eslint .",
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:run": "vitest run",
-    "check:pwa": "node scripts/check-pwa-config.mjs"
+    "check:pwa": "node scripts/check-pwa-config.mjs",
+    "loadtest": "node scripts/load-test.mjs"
   },
   "dependencies": {
-    "@supabase/supabase-js": "^2.98.0",
     "bcryptjs": "^3.0.3",
     "better-sqlite3": "^12.10.0",
     "clsx": "^2.1.1",

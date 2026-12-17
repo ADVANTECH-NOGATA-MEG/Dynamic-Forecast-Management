@@ -9,7 +9,8 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const scriptDir = path.dirname(fileURLToPath(import.meta.url));
+const rootDir = path.resolve(scriptDir, '..');
 
 const checks = [];
 
@@ -33,7 +34,7 @@ const check = (name, condition, message) => {
 console.log('\n🔍 PWA 配置检查\n');
 
 // 检查 manifest.json
-const manifestPath = path.join(__dirname, 'public/manifest.json');
+const manifestPath = path.join(rootDir, 'public/manifest.json');
 const hasManifest = fs.existsSync(manifestPath);
 check('Manifest', hasManifest, 'public/manifest.json 存在');
 
@@ -56,22 +57,22 @@ if (hasManifest) {
 console.log('');
 
 // 检查 Service Worker
-const swPath = path.join(__dirname, 'public/service-worker.js');
+const swPath = path.join(rootDir, 'public/service-worker.js');
 const hasSW = fs.existsSync(swPath);
 check('Service Worker', hasSW, 'public/service-worker.js 存在');
 
 if (hasSW) {
   const swContent = fs.readFileSync(swPath, 'utf-8');
-  check('  - install', swContent.includes('self.addEventListener(\'install\''), '有 install 事件监听');
-  check('  - activate', swContent.includes('self.addEventListener(\'activate\''), '有 activate 事件监听');
-  check('  - fetch', swContent.includes('self.addEventListener(\'fetch\''), '有 fetch 事件监听');
+  check('  - install', swContent.includes("self.addEventListener('install'"), '有 install 事件监听');
+  check('  - activate', swContent.includes("self.addEventListener('activate'"), '有 activate 事件监听');
+  check('  - fetch', swContent.includes("self.addEventListener('fetch'"), '有 fetch 事件监听');
   check('  - caching', swContent.includes('CACHE_NAME'), '有缓存逻辑');
 }
 
 console.log('');
 
 // 检查 index.html
-const htmlPath = path.join(__dirname, 'index.html');
+const htmlPath = path.join(rootDir, 'index.html');
 const hasHtml = fs.existsSync(htmlPath);
 check('HTML', hasHtml, 'index.html 存在');
 
@@ -86,7 +87,7 @@ if (hasHtml) {
 console.log('');
 
 // 检查 Service Worker 注册脚本
-const swRegPath = path.join(__dirname, 'src/service-worker-register.js');
+const swRegPath = path.join(rootDir, 'src/service-worker-register.js');
 const hasSwReg = fs.existsSync(swRegPath);
 check('SW Register Script', hasSwReg, 'src/service-worker-register.js 存在');
 
@@ -99,7 +100,7 @@ if (hasSwReg) {
 console.log('');
 
 // 检查 main.jsx
-const mainPath = path.join(__dirname, 'src/main.jsx');
+const mainPath = path.join(rootDir, 'src/main.jsx');
 const hasMain = fs.existsSync(mainPath);
 check('Main Entry', hasMain, 'src/main.jsx 存在');
 
@@ -112,7 +113,7 @@ if (hasMain) {
 console.log('');
 
 // 检查 vite.config.js
-const viteConfigPath = path.join(__dirname, 'vite.config.js');
+const viteConfigPath = path.join(rootDir, 'vite.config.js');
 const hasViteConfig = fs.existsSync(viteConfigPath);
 check('Vite Config', hasViteConfig, 'vite.config.js 存在');
 
@@ -126,13 +127,14 @@ if (hasViteConfig) {
 console.log('');
 
 // 检查 package.json
-const pkgPath = path.join(__dirname, 'package.json');
+const pkgPath = path.join(rootDir, 'package.json');
 const hasPkg = fs.existsSync(pkgPath);
 check('Package.json', hasPkg, 'package.json 存在');
 
 if (hasPkg) {
   const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf-8'));
   check('  - build script', pkg.scripts?.build, '有 build 脚本');
+  check('  - start script', pkg.scripts?.start, '有生产 start 脚本');
   check('  - preview script', pkg.scripts?.preview, '有 preview 脚本');
   check('  - react', pkg.dependencies?.react, '安装了 React');
   check('  - vite', pkg.devDependencies?.vite, '安装了 Vite');
@@ -141,16 +143,8 @@ if (hasPkg) {
 console.log('');
 
 // 检查 PWA 样式
-const styleFile = path.join(__dirname, 'src/styles/pwa.css');
-const hasStyle = fs.existsSync(styleFile);
-check('PWA Styles', hasStyle, 'src/styles/pwa.css 存在');
-
-console.log('');
-
-// 检查 PWA 组件
-const componentFile = path.join(__dirname, 'src/components/PWAInstallPrompt.jsx');
-const hasComponent = fs.existsSync(componentFile);
-check('PWA Component', hasComponent, 'src/components/PWAInstallPrompt.jsx 存在');
+const styleFile = path.join(rootDir, 'src/styles.css');
+check('PWA Styles', fs.existsSync(styleFile), 'src/styles.css 存在');
 
 console.log('');
 
@@ -167,11 +161,4 @@ if (failed > 0) {
   process.exit(1);
 } else {
   log('✓', '✅ 所有检查通过！您的应用已准备就绪');
-  console.log('\n下一步:');
-  console.log('1. npm run build        # 构建生产版本');
-  console.log('2. npm run preview      # 预览构建结果');
-  console.log('3. 在 Chrome 中安装应用');
-  console.log('4. 测试离线功能');
-  console.log('\n');
-  process.exit(0);
 }

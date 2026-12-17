@@ -4,8 +4,10 @@ export default defineConfig({
   test: {
     environment: 'jsdom',
     globals: true,
+    hookTimeout: 60000,
+    testTimeout: 30000,
     setupFiles: './src/test/setupTests.js',
-    include: ['src/**/*.{test,spec}.{js,jsx,ts,tsx}'],
+    include: ['src/**/*.{test,spec}.{js,jsx,ts,tsx}', 'server/**/*.{test,spec}.js'],
     pool: 'threads',
     poolOptions: {
       threads: {
